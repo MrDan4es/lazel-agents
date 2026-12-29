@@ -9,7 +9,7 @@ bazel_dep(name = "lazel_agents", version = "0.1.0")
 git_override(
     module_name = "lazel_agents",
     remote = "https://github.com/MrDan4es/lazel-agents.git",
-    commit = "<tag-or-commit>",
+    commit = "<commit-sha>",
 )
 ```
 

@@ -196,7 +196,7 @@ Full rules — naming, signatures, constructors, validation and manual `LazelToo
 
 ## Using Lazel in your project
 
-Lazel is consumed as a bzlmod module. Pick the revision you want (a release tag `v*` or a commit):
+Lazel is consumed as a bzlmod module. Pick the revision you want (use a commit sha; `git_override` does not accept refs/tags for the `commit` attribute):
 
 ```python
 # MODULE.bazel in your repository
@@ -206,7 +206,7 @@ bazel_dep(name = "lazel_agents", version = "0.1.0")
 git_override(
     module_name = "lazel_agents",
     remote = "https://github.com/MrDan4es/lazel-agents.git",
-    commit = "<tag-or-commit>",
+    commit = "<commit-sha>",
 )
 ```
 
