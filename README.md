@@ -186,11 +186,41 @@ Full rules — naming, signatures, constructors, validation and manual `LazelToo
 - Generated bootstrap, descriptor and embedded configuration defaults.
 - HTTP API: `POST /v1/run`, `POST /v1/stream` (SSE), `GET /healthz`, `GET /readyz`,
   `GET /metadata`.
+- Pluggable HTTP API authentication with a built-in Bearer token authenticator (`auth.enabled`,
+  `auth.tokens`, `LAZEL_AUTH_*`); custom implementations via `auth.Authenticator`.
 - Structured logging (`zerolog`) without secrets, graceful shutdown on SIGTERM/SIGINT.
 - Model/tool call limits, tool timeouts, result size limits and panic recovery.
 - OCI image target: pinned `distroless/static` base, non-root `65532`, `/agent` entrypoint, tarball
   target and build-time secret validation.
 - Reproducible Bazel builds with `rules_go`, `rules_oci` and `rules_pkg`.
+
+## Using Lazel in your project
+
+Lazel is consumed as a bzlmod module. Pick the revision you want (a release tag `v*` or a commit):
+
+```python
+# MODULE.bazel in your repository
+module(name = "my_agents")
+
+bazel_dep(name = "lazel_agents", version = "0.1.0")
+git_override(
+    module_name = "lazel_agents",
+    remote = "https://github.com/MrDan4es/lazel-agents.git",
+    commit = "<tag-or-commit>",
+)
+```
+
+Then import the public API in your `BUILD.bazel`:
+
+```python
+load("@lazel_agents//:defs.bzl", "lazel_agent", "lazel_tool")
+```
+
+`git_override` is the only Bazel setup step: the module brings its own `rules_go`, `rules_oci`,
+`rules_pkg` and distroless base image pin. Go code imports the runtime as
+`github.com/mrdan4es/lazel-agents/runtime/...`; for standalone Go modules (outside Bazel) use
+`go get github.com/mrdan4es/lazel-agents/runtime@v0.1.0` (the module has its own `go.mod` in
+`runtime/`, so Go expects a `runtime/v0.1.0` tag).
 
 ## Getting started
 
@@ -240,9 +270,9 @@ container usage.
 
 ## Project status
 
-Early development (`v0.1.0`, design v0.8). The Starlark rules, Go runtime, AST tool generator,
-examples and OCI image target are implemented and covered by tests; metrics/telemetry and
-production hardening are still ahead. APIs may change before 1.0.
+Early development (`v0.1.0`, design v0.9). The Starlark rules, Go runtime, AST tool generator,
+examples and OCI image target are implemented and covered by tests; HTTP API authentication,
+metrics/telemetry and production hardening are still ahead. APIs may change before 1.0.
 
 ## Documentation
 

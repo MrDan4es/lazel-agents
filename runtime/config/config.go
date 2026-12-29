@@ -85,6 +85,18 @@ type ShutdownConfig struct {
 	Timeout time.Duration `mapstructure:"timeout"`
 }
 
+// AuthConfig controls HTTP API authentication. Tokens are secrets and are
+// never logged (json:"-").
+type AuthConfig struct {
+	Enabled        bool     `mapstructure:"enabled"`
+	Mode           string   `mapstructure:"mode"`
+	Tokens         []string `mapstructure:"tokens" json:"-"`
+	TokensFile     string   `mapstructure:"tokens_file" json:"-"`
+	PublicPaths    []string `mapstructure:"public_paths"`
+	RejectAnon     bool     `mapstructure:"reject_anonymous"`
+	AuditPrincipal bool     `mapstructure:"audit_principal"`
+}
+
 // AgentConfig is the typed runtime configuration of an agent.
 type AgentConfig struct {
 	Logger   LoggerConfig   `mapstructure:"logger"`
@@ -93,6 +105,7 @@ type AgentConfig struct {
 	Model    ModelConfig    `mapstructure:"model"`
 	Limits   LimitsConfig   `mapstructure:"limits"`
 	Shutdown ShutdownConfig `mapstructure:"shutdown"`
+	Auth     AuthConfig     `mapstructure:"auth"`
 
 	// Tools holds all keys under the "tools" section, including tool
 	// namespaces and the "defaults" block.
@@ -179,6 +192,12 @@ func LoadWithOptions(defaults []byte, configFilename string, opts Options) (*Age
 	// Secret fields are intentionally absent from embedded defaults; register
 	// them so AutomaticEnv can still populate them from LAZEL_MODEL_API_KEY.
 	v.SetDefault("model.api_key", "")
+	v.SetDefault("auth.enabled", false)
+	v.SetDefault("auth.mode", "bearer")
+	v.SetDefault("auth.tokens", []string{})
+	v.SetDefault("auth.reject_anonymous", true)
+	v.SetDefault("auth.audit_principal", true)
+	v.SetDefault("auth.public_paths", []string{"/healthz", "/readyz"})
 	if configFilename != "" {
 		v.SetConfigFile(configFilename)
 	}
@@ -226,6 +245,22 @@ func (c *AgentConfig) Validate() error {
 	}
 	if c.Shutdown.Timeout <= 0 {
 		errs = append(errs, "shutdown.timeout must be > 0")
+	}
+	if c.Auth.Enabled {
+		mode := c.Auth.Mode
+		if mode == "" {
+			mode = "bearer"
+		}
+		if mode != "bearer" {
+			errs = append(errs, "auth.mode must be \"bearer\" (got "+mode+")")
+		}
+		if len(c.Auth.Tokens) == 0 && c.Auth.TokensFile == "" {
+			// Custom authenticators may be supplied programmatically via
+			// server.Options, so a missing token list is not necessarily an
+			// error here; the empty bearer authenticator rejects all requests
+			// in fail-closed mode instead.
+			_ = mode
+		}
 	}
 	if len(errs) > 0 {
 		return errors.New("invalid agent config: " + strings.Join(errs, "; "))

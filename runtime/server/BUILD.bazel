@@ -6,6 +6,7 @@ go_library(
     importpath = "github.com/mrdan4es/lazel-agents/runtime/server",
     visibility = ["//visibility:public"],
     deps = [
+        "//runtime/auth",
         "//runtime/config",
         "//runtime/zlog",
         "@org_uber_go_fx//:fx",
@@ -16,5 +17,8 @@ go_test(
     name = "server_test",
     srcs = ["server_test.go"],
     embed = [":server"],
-    deps = ["//runtime/config"],
+    deps = [
+        "//runtime/auth",
+        "//runtime/config",
+    ],
 )

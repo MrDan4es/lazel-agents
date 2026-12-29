@@ -9,11 +9,13 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
 	"go.uber.org/fx"
 
+	"github.com/mrdan4es/lazel-agents/runtime/auth"
 	"github.com/mrdan4es/lazel-agents/runtime/config"
 	"github.com/mrdan4es/lazel-agents/runtime/zlog"
 )
@@ -46,8 +48,26 @@ type Metadata struct {
 	Model         string `json:"model"`
 }
 
-// NewHandler builds the HTTP handler for the agent API.
-func NewHandler(cfg *config.AgentConfig, runner Runner, meta Metadata) http.Handler {
+// Options configures optional HTTP server dependencies.
+type Options struct {
+	// Authenticator overrides the default Bearer authenticator built from
+	// cfg.Auth. When nil and cfg.Auth.Enabled is true, configured tokens are
+	// used (fail-closed if none are configured).
+	Authenticator auth.Authenticator
+}
+
+// NewHandler builds the HTTP handler for the agent API. Authentication is
+// disabled unless cfg.Auth.Enabled is true; pass Options for a custom
+// authenticator.
+func NewHandler(cfg *config.AgentConfig, runner Runner, meta Metadata, opts ...Options) http.Handler {
+	var opt Options
+	if len(opts) > 0 {
+		opt = opts[0]
+	}
+	return newHandler(cfg, runner, meta, opt, zlog.Nop())
+}
+
+func newHandler(cfg *config.AgentConfig, runner Runner, meta Metadata, opt Options, log *zlog.Logger) http.Handler {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -114,7 +134,94 @@ func NewHandler(cfg *config.AgentConfig, runner Runner, meta Metadata) http.Hand
 		emit("done", map[string]string{"session_id": sessionID})
 	})
 
+	if authenticator := selectAuthenticator(cfg, opt); authenticator != nil {
+		return authMiddleware(cfg, authenticator, log, mux)
+	}
 	return mux
+}
+
+func selectAuthenticator(cfg *config.AgentConfig, opt Options) auth.Authenticator {
+	if opt.Authenticator != nil {
+		return opt.Authenticator
+	}
+	if cfg == nil || !cfg.Auth.Enabled {
+		return nil
+	}
+	tokens := append([]string(nil), cfg.Auth.Tokens...)
+	if cfg.Auth.TokensFile != "" {
+		data, err := os.ReadFile(cfg.Auth.TokensFile)
+		if err != nil {
+			// Fail closed: an unreadable token file must not open the API.
+			return auth.NewBearerAuthenticator(nil)
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" || strings.HasPrefix(line, "#") {
+				continue
+			}
+			tokens = append(tokens, line)
+		}
+	}
+	// Note: tokens == nil is intentional here; an enabled API with no
+	// credentials rejects every request (fail-closed).
+	return auth.NewBearerAuthenticator(tokens)
+}
+
+func isPublicPath(cfg *config.AgentConfig, path string) bool {
+	if cfg == nil {
+		return false
+	}
+	for _, public := range cfg.Auth.PublicPaths {
+		if public == path {
+			return true
+		}
+	}
+	return false
+}
+
+func authMiddleware(cfg *config.AgentConfig, authenticator auth.Authenticator, log *zlog.Logger, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if isPublicPath(cfg, r.URL.Path) {
+			p := auth.Principal{Subject: "anonymous", Source: auth.Anonymous, Anonymous: true}
+			next.ServeHTTP(w, r.WithContext(auth.WithPrincipal(r.Context(), p)))
+			return
+		}
+		principal, err := authenticator.Authenticate(r)
+		if err != nil {
+			reason := "auth_error"
+			status := http.StatusInternalServerError
+			switch {
+			case errors.Is(err, auth.ErrUnauthorized):
+				reason = "unauthorized"
+				status = http.StatusUnauthorized
+				w.Header().Set("WWW-Authenticate", "Bearer")
+			case errors.Is(err, auth.ErrForbidden):
+				reason = "forbidden"
+				status = http.StatusForbidden
+			}
+			if log != nil && cfg != nil && cfg.Auth.AuditPrincipal {
+				log.Warn().Str("reason", reason).Str("path", r.URL.Path).Msg("authentication failed")
+			}
+			if status == http.StatusInternalServerError {
+				writeError(w, status, "authentication failed")
+				return
+			}
+			writeError(w, status, reason)
+			return
+		}
+		if cfg != nil && cfg.Auth.RejectAnon && principal.Anonymous {
+			if log != nil && cfg.Auth.AuditPrincipal {
+				log.Warn().Str("reason", "anonymous").Str("path", r.URL.Path).Msg("authentication failed")
+			}
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			writeError(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		if log != nil && cfg != nil && cfg.Auth.AuditPrincipal {
+			log.Debug().Str("principal", principal.Subject).Str("source", principal.Source).Str("path", r.URL.Path).Msg("authenticated request")
+		}
+		next.ServeHTTP(w, r.WithContext(auth.WithPrincipal(r.Context(), principal)))
+	})
 }
 
 // Server is the agent HTTP server.
@@ -125,13 +232,17 @@ type Server struct {
 }
 
 // New creates the HTTP server and registers Fx lifecycle hooks.
-func New(lc fx.Lifecycle, cfg *config.AgentConfig, log *zlog.Logger, runner Runner, meta Metadata) *Server {
+func New(lc fx.Lifecycle, cfg *config.AgentConfig, log *zlog.Logger, runner Runner, meta Metadata, opts ...Options) *Server {
+	var opt Options
+	if len(opts) > 0 {
+		opt = opts[0]
+	}
 	s := &Server{
 		cfg: cfg.HTTP,
 		log: log,
 		httpServer: &http.Server{
 			Addr:              cfg.HTTP.ListenAddr,
-			Handler:           NewHandler(cfg, runner, meta),
+			Handler:           newHandler(cfg, runner, meta, opt, log),
 			ReadHeaderTimeout: cfg.HTTP.ReadHeaderTimeout,
 			ReadTimeout:       cfg.HTTP.ReadTimeout,
 			WriteTimeout:      cfg.HTTP.WriteTimeout,

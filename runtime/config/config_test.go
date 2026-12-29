@@ -143,6 +143,37 @@ func TestCustomEnvPrefix(t *testing.T) {
 	}
 }
 
+func TestAuthConfigLoadAndEnv(t *testing.T) {
+	t.Setenv("LAZEL_AUTH_ENABLED", "true")
+	t.Setenv("LAZEL_AUTH_MODE", "bearer")
+	t.Setenv("LAZEL_AUTH_TOKENS", "token-a,token-b")
+	t.Setenv("LAZEL_AUTH_PUBLIC_PATHS", "/healthz,/readyz,/metadata")
+
+	cfg, err := Load([]byte(testDefaults), "")
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if !cfg.Auth.Enabled {
+		t.Fatal("auth must be enabled from env")
+	}
+	if len(cfg.Auth.Tokens) != 2 || cfg.Auth.Tokens[0] != "token-a" || cfg.Auth.Tokens[1] != "token-b" {
+		t.Fatalf("tokens = %v", cfg.Auth.Tokens)
+	}
+	if len(cfg.Auth.PublicPaths) != 3 {
+		t.Fatalf("public_paths = %v", cfg.Auth.PublicPaths)
+	}
+}
+
+func TestAuthConfigValidation(t *testing.T) {
+	cfg, err := Load([]byte("auth:\n  enabled: true\n  mode: jwt\n"), "")
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("expected validation error for unsupported auth.mode")
+	}
+}
+
 func TestDefaultEnvPrefix(t *testing.T) {
 	c, err := Load([]byte(testDefaults), "")
 	if err != nil {

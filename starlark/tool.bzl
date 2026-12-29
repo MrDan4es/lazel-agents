@@ -72,7 +72,7 @@ def lazeltool(name, library, config_defaults = None, visibility = None):
         name = lazeltool_impl,
         srcs = [":" + gen_name],
         embed = [library],
-        deps = ["//runtime/lazeltool"],
+        deps = ["@lazel_agents//runtime/lazeltool"],
         visibility = ["//visibility:private"],
     )
 

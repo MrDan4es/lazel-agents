@@ -1,7 +1,7 @@
 # lazel-agents --- Design Document
 
 **Статус:** Draft\
-**Версия:** 0.8\
+**Версия:** 0.9\
 **Дата:** 2026-12-29\
 **Рабочее название:** lazel-agents (Bazel Lazy Agents)
 
@@ -1156,6 +1156,184 @@ API.
 агенты используют A2A (`a2aproject/a2a-go/v2`, JSON-RPC, agent card
 `/.well-known/agent-card.json`).
 
+### 11.3. Авторизация и аутентификация (дизайн)
+
+**Статус:** базовый срез реализован в v0.9: публичный пакет
+`runtime/auth` (`Authenticator`, `Principal`, `PrincipalFromContext`),
+встроенный `BearerAuthenticator` (constant-time сравнение, `auth.tokens`/
+`auth.tokens_file`/`LAZEL_AUTH_TOKENS`), middleware в `runtime/server`,
+конфиг `auth.*` (по умолчанию выключен), коды `401`/`403`, публичные
+`/healthz` и `/readyz`. Пользовательская реализация передаётся через
+`server.Options{Authenticator: ...}`. Авторизация инструментов (policy по
+`Principal`) и режимы `jwt`/`trusted_header` остаются на следующие этапы.
+
+#### Цели
+
+-   защитить HTTP API агента (`/v1/run`, `/v1/stream`, `/metadata`) от
+    неавторизованных вызовов, не ломая локальный запуск и тесты;
+-   передать аутентифицированного принципала (`subject`, роли/scopes,
+    claims) в контекст запроса --- задел для авторизации инструментов,
+    аудита и политик;
+-   поддержать проверку JWT/OIDC и/или статического API-ключа без
+    внешних зависимостей в базовом срезе;
+-   обеспечить корректные коды ответов (`401`/`403`), отсутствие утечек
+    секретов в логи/ответы и предсказуемое поведение с CORS/streaming.
+
+Не цели этого этапа: полноценный OAuth2 authorization server, RBAC-движок
+инструментов, mTLS-терминация в приложении, управление пользователями и
+сессиями, «универсальная система секретов» (раздел 2.2).
+
+#### Термины и модель
+
+-   **Аутентификация** --- проверка подлинности вызывающего (кто он).
+-   **Авторизация** --- проверка прав принципала на действие/инструмент.
+-   **Принципал (Principal)** --- результат аутентификации:
+    `Subject` (стабильный id, например `oid`/`sub`), `Source` (`api_key`,
+    `jwt`, `trusted_header`, `none`), `Scopes/Roles`, `Claims`,
+    `Anonymous bool`.
+-   **Policy** --- правило, связывающее principal и операцию
+    (endpoint, tool name) с решением allow/deny.
+
+Принципал хранится в `context.Context` запроса и доступен через
+`auth.PrincipalFromContext(ctx)` (пакет `runtime/auth`). Если
+аутентификация выключена, принципал помечается как `anonymous` с
+`Source="none"`; это позволяет единообразно логировать и в будущем
+применять deny-by-default policy.
+
+#### Конфигурация
+
+``` yaml
+auth:
+  enabled: false                 # по умолчанию выключено (совместимость с MVP)
+  mode: api_key                  # api_key | jwt | trusted_header | none
+  api_keys: []                   # список ключей (секреты, json:"-"), либо env
+  header: "Authorization"        # где искать креды: Authorization / X-API-Key
+  jwt:
+    issuer: ""                   # iss, опционально
+    audience: ""                 # aud, опционально
+    jwks_url: ""                 # или локальный статический ключ ниже
+    hmac_secret: ""              # json:"-"
+    algorithms: ["RS256"]        # whitelist
+  trusted_proxies: []            # CIDR источников, от которых принимаем trusted_header
+  public_paths: ["/healthz", "/readyz"]  # по умолчанию health-check без auth
+  reject_anonymous: true
+  audit_principal: true          # логировать subject/source, не токены
+```
+
+Приоритеты и секреты подчиняются разделу 10: секретные поля имеют тег
+`json:"-"`, могут приходить из env (`<PREFIX>_AUTH_API_KEYS`,
+`<PREFIX>_AUTH_JWT_HMAC_SECRET`), не попадают в логи и OCI labels.
+Валидация `Config.Validate()`: при `auth.enabled: true` должен быть
+задан хотя бы один механизм, whitelist алгоритмов JWT не должен
+содержать `none`/HS* с публичным ключом, `trusted_proxies` обязателен при
+`trusted_header`.
+
+#### Механизмы аутентификации
+
+| Режим | Проверка | Плюсы/минусы |
+|-------|----------|--------------|
+| `api_key` | Сравнение `Authorization: Bearer <key>` или `X-API-Key` с набором ключей через constant-time | Просто, без сети; ключи ротируются через env/секрет-хранилище |
+| `jwt` | Подпись (JWKS/статический ключ/HMAC), `exp`/`nbf`, `iss`/`aud`, whitelist alg | Интеграция с OIDC; нужен кэш/обновление JWKS и обработка недоступности провайдера |
+| `trusted_header` | Доверие `X-Auth-Request-*`/`X-Forwarded-*` только с `trusted_proxies` CIDR | Работа с ingress/oauth2-proxy; небезопасно без строгой проверки источника |
+| `none` | Без проверки (только при `auth.enabled: false`) | Локальная разработка/тесты; в production запрещён явной валидацией |
+
+Общие правила:
+
+-   Заголовок `Authorization` и сырые токены никогда не логируются;
+    допускается только `source`, `subject` и (опционально) хэш/префикс
+    ключа.
+-   `401 Unauthorized` --- нет кредов или невалидные/просроченные;
+    `403 Forbidden` --- принципал идентифицирован, но не допущен.
+    Формат ошибки совместим с `/v1/run` (`{"error":"..."}`).
+-   `/healthz` и `/readyz` по умолчанию `public_paths`; `/metadata` по
+    умолчанию защищён, но может быть добавлен в `public_paths`.
+-   `/v1/stream`: аутентификация выполняется до начала SSE; при ошибке
+    возвращается JSON `401/403`, а не `event: error`. Истёкший токен в
+    процессе потока не должен обрывать уже начатый ответ (проверка ---
+    на входе; при необходимости --- повторная проверка на каждом
+    событии не делается).
+-   CORS/preflight: `OPTIONS` не требует auth, если будет включён CORS
+    middleware; сам CORS в этот дизайн не входит.
+
+#### Передача принципала в инструменты
+
+Минимальный контракт без ломки публичного API:
+
+-   `auth.Principal` кладётся middleware-слоем `runtime/server` в
+    `context.Context` запроса до вызова `runner.Run/RunStream`.
+-   `lazeltool.Deps` получает опциональный доступ через
+    `auth.PrincipalFromContext(ctx)` в обработчике тула; дополнительные
+    методы `Deps` не вводятся в MVP (раздел 6.2.1).
+-   В будущем --- опциональный `lazeltool.Authorizer`/policy-hook:
+    интерфейс `Authorize(ctx, principal, toolName, args) error`,
+    который вызывается перед инструментом (`lazeltool.Limit`-обёрткой)
+    и возвращает model-visible `403`-ошибку без утечки деталей.
+-   В контекст же пробрасываются `request_id`/`trace_id` для аудита.
+
+Авторизация на уровне тулов --- отдельный шаг (v0.10); в этом резе
+фиксируется только принципал в контексте и middleware для HTTP API.
+
+#### Архитектура
+
+``` text
+HTTP request
+   │
+   ▼
+auth middleware (runtime/server)
+   ├── bypass public_paths
+   ├── extract credentials (Authorization / X-API-Key / trusted headers)
+   ├── authenticate → Principal
+   ├── on failure → 401/403 JSON, audit log
+   └── attach Principal to context
+        │
+        ▼
+server handlers (/v1/run, /v1/stream, /metadata)
+   │
+   ▼
+runner → ADK agent → tools (PrincipalFromContext)
+```
+
+Пакет `runtime/auth` не зависит от HTTP: интерфейс
+`Authenticator{Authenticate(ctx, r *Request) (Principal, error)}` и
+реализации `APIKeyAuthenticator`, `JWTAuthenticator`,
+`TrustedHeaderAuthenticator`; HTTP-декоратор middleware отвечает за
+разбор заголовков и `401/403`. Это сохраняет transport abstraction
+(11.2) и позволит переиспользовать аутентификацию для будущих
+gRPC/A2A транспортов.
+
+#### Ошибки и наблюдаемость
+
+-   Логи: `auth result`, `principal.source`, `principal.subject` (без
+    токенов), `reason` для deny (`missing_credentials`, `invalid_token`,
+    `expired`, `forbidden`, `untrusted_proxy`).
+-   Метрики (когда появятся): `auth_requests_total{result,mode}`,
+    `auth_failures_total{reason}`.
+-   Ответы 401 --- с заголовком `WWW-Authenticate: Bearer` (для bearer
+    схем), тело --- `{"error":"unauthorized"}` без деталей проверки.
+
+#### Тестирование
+
+-   unit: constant-time сравнение ключей, парсинг/валидация JWT
+    (alg whitelist, exp/nbf/iss/aud, некорректные подписи), trusted
+    proxy CIDR, обход `public_paths`, `401` vs `403`.
+-   integration: middleware + `runtime/server` с mock LLM; проверка, что
+    `/v1/run`/`/v1/stream` без токена дают 401, с токеном --- 200,
+    SSE-поток авторизуется до первого события, `/healthz` публичен.
+-   проверка redaction: токены/ключи не появляются в логах и
+    `config.Log`.
+-   локальная разработка/тесты: `auth.enabled: false` по умолчанию;
+    пример конфигурации в `docs/api.md` после реализации.
+
+#### Открытые вопросы (продолжение раздела 18)
+
+-   Достаточно ли `api_key`/`jwt`/`trusted_header` в базовом срезе или
+    нужен только `jwt`?
+-   Нужна ли мгновенная ротация ключей (hot reload) или достаточно
+    рестарта/периодической перечитки env/файла?
+-   Должен ли `/metadata` быть защищён по умолчанию?
+-   Где хранить JWKS-кэш и как вести себя при недоступности провайдера
+    (fail-closed --- по умолчанию)?
+
 ## 12. OCI image
 
 **Статус:** реализовано в MVP (`starlark/private/image.bzl`,
@@ -1266,7 +1444,8 @@ tool calls. Конкретный уровень автоматической и�
     тег `json:"-"`, `config.Log` не должен их печатать.
 3.  HTTP API по умолчанию не должен считаться защищённым внешним
     ingress. Аутентификация и TLS могут предоставляться инфраструктурой
-    или подключаемым middleware.
+    или подключаемым middleware; встроенный механизм проектируется в
+    разделе 11.3 (дизайн v0.9, реализация --- этап 2).
 4.  Нужны ограничения размера запросов (`http.max_body_bytes`),
     заголовков/таймаутов чтения и таймауты на запрос.
 5.  Нужна отмена работы по `context.Context`.
@@ -1436,6 +1615,8 @@ tool-calling цикла без внешних credentials.
 -   request timeouts и body limits;
 -   tool error handling и panic recovery;
 -   метрики Prometheus и OpenTelemetry hooks;
+-   встроенная аутентификация HTTP API (раздел 11.3: api_key/JWT/trusted
+    headers, принципал в контексте) и документация по секретам;
 -   документация по секретам и deployment;
 -   helper для file-based секретов (`*_file`);
 -   примеры с внешним API и зависимостями инструмента.
@@ -1514,6 +1695,10 @@ tool-calling цикла без внешних credentials.
     `rules_go`/bzlmod и приемлемость размера бинарника; оценить, когда
     (и нужно ли) добавлять `deps.Lifecycle()` для регистрации
     хуков/фоновых задач инструментом вне `OnStart`/`OnStop`.
+11. **Аутентификация/авторизация HTTP API:** подтвердить минимальный
+    набор режимов (`api_key`/`jwt`/`trusted_header`), поведение
+    JWKS-кэша при недоступности провайдера (fail-closed) и политику
+    защиты `/metadata`; детали --- в разделе 11.3.
 
 ## 19. Критерии готовности MVP
 
@@ -1563,6 +1748,20 @@ BUILD.bazel + prompt.md + Go tools (go_library)
 до работающего агента.
 
 ## 21. История изменений
+
+### 0.9 --- 2026-12-29
+
+-   Реализован базовый срез аутентификации HTTP API (раздел 11.3):
+    пакет `runtime/auth` (`Authenticator`, `Principal`,
+    `PrincipalFromContext`), встроенный Bearer-authenticator (constant-time,
+    `auth.tokens`/`tokens_file`/`LAZEL_AUTH_TOKENS`), middleware в
+    `runtime/server`, конфиг `auth.*` (по умолчанию выключен), `401/403`,
+    публичные `/healthz`/`/readyz`, перед `server.Options.Authenticator`
+    для пользовательских реализаций и аудит без токенов.
+-   Дизайн режимов `jwt`/`trusted_header` и авторизации инструментов по
+    `Principal` остаётся на следующие этапы.
+-   Обновлены раздел 14 (безопасность), план этапа 2, открытые вопросы
+    и критерии тестирования.
 
 ### 0.8 --- 2026-12-29
 

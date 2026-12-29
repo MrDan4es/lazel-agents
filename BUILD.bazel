@@ -1,6 +1,6 @@
 exports_files(["defs.bzl"])
 
-# Public API re-export: @lazel_agents//:defs.bzl
+# `@lazel_agents//:defs.bzl` re-exports the helpers defined in //starlark.
 alias(
     name = "defs",
     actual = "//starlark:defs.bzl",

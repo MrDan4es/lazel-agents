@@ -101,7 +101,7 @@ def lazel_agent(
         srcs = [":" + name + "_bootstrap_gen"],
         importpath = "github.com/mrdan4es/lazel-agents/bootstrap/" + name,
         visibility = ["//visibility:private"],
-        deps = ["//runtime:runtime"] + tools,
+        deps = ["@lazel_agents//runtime:runtime"] + tools,
         embedsrcs = embedsrcs,
     )
 

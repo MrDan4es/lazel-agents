@@ -1,5 +1,28 @@
 # Getting started
 
+## Adding to an existing project
+
+Add the module to your `MODULE.bazel`:
+
+```python
+bazel_dep(name = "lazel_agents", version = "0.1.0")
+git_override(
+    module_name = "lazel_agents",
+    remote = "https://github.com/MrDan4es/lazel-agents.git",
+    commit = "<tag-or-commit>",
+)
+```
+
+Then in a `BUILD.bazel`:
+
+```python
+load("@lazel_agents//:defs.bzl", "lazel_agent", "lazel_tool")
+```
+
+No additional Bazel repositories or toolchain setup is required. For Go-only consumers, the runtime
+is a separate Go module (`github.com/mrdan4es/lazel-agents/runtime`, `go.mod` lives in `runtime/`), so
+the corresponding Go tag is `runtime/v0.1.0`.
+
 ## Requirements
 
 - Bazel 9 with bzlmod

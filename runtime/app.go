@@ -67,7 +67,7 @@ func runApp(_ context.Context, opts Options) error {
 	}
 
 	appOpts := fx.Options(
-		fx.Supply(loaded, logger),
+		fx.Supply(loaded, logger, server.Options{}),
 		fx.Provide(
 			func() server.Metadata {
 				return server.Metadata{

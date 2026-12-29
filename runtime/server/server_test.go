@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mrdan4es/lazel-agents/runtime/auth"
 	"github.com/mrdan4es/lazel-agents/runtime/config"
 )
 
@@ -54,6 +55,172 @@ limits:
 		panic(err)
 	}
 	return cfg
+}
+
+func authTestConfig() *config.AgentConfig {
+	cfg, err := config.Load([]byte(`
+http:
+  listen_addr: ":0"
+  max_body_bytes: 1024
+limits:
+  request_timeout: 5s
+auth:
+  enabled: true
+  mode: bearer
+  tokens: ["secret-token"]
+`), "")
+	if err != nil {
+		panic(err)
+	}
+	return cfg
+}
+
+func TestBearerAuthRequired(t *testing.T) {
+	h := NewHandler(authTestConfig(), &fakeRunner{output: "hello"}, Metadata{})
+
+	// Public endpoints stay open.
+	for _, path := range []string{"/healthz", "/readyz"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s status = %d, want 200", path, rec.Code)
+		}
+	}
+
+	// Protected endpoints require a token.
+	for _, tc := range []struct {
+		name   string
+		header string
+	}{
+		{name: "missing"},
+		{name: "wrong", header: "Bearer nope"},
+		{name: "wrong scheme", header: "Basic abc"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/v1/run", strings.NewReader(`{"input":"hi"}`))
+			if tc.header != "" {
+				req.Header.Set("Authorization", tc.header)
+			}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusUnauthorized {
+				t.Fatalf("status = %d, want 401", rec.Code)
+			}
+			if got := rec.Header().Get("WWW-Authenticate"); got != "Bearer" {
+				t.Fatalf("WWW-Authenticate = %q, want Bearer", got)
+			}
+		})
+	}
+
+	// Metadata is protected too.
+	req := httptest.NewRequest(http.MethodGet, "/metadata", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("metadata without token = %d, want 401", rec.Code)
+	}
+
+	// Valid token succeeds.
+	req = httptest.NewRequest(http.MethodPost, "/v1/run", strings.NewReader(`{"input":"hi"}`))
+	req.Header.Set("Authorization", "Bearer secret-token")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestAuthAllowsPublicPathOverrideAndStream(t *testing.T) {
+	cfg := authTestConfig()
+	cfg.Auth.PublicPaths = append(cfg.Auth.PublicPaths, "/metadata")
+	h := NewHandler(cfg, &fakeRunner{deltas: []string{"a"}}, Metadata{Name: "agent"})
+
+	req := httptest.NewRequest(http.MethodGet, "/metadata", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("metadata public = %d", rec.Code)
+	}
+
+	// Stream without token rejected before SSE starts.
+	req = httptest.NewRequest(http.MethodPost, "/v1/stream", strings.NewReader(`{"input":"hi"}`))
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("stream without token = %d, want 401", rec.Code)
+	}
+	if strings.Contains(rec.Body.String(), "event:") {
+		t.Fatalf("stream must not emit SSE events without auth: %s", rec.Body.String())
+	}
+
+	req = httptest.NewRequest(http.MethodPost, "/v1/stream", strings.NewReader(`{"input":"hi"}`))
+	req.Header.Set("Authorization", "Bearer secret-token")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "event: done") {
+		t.Fatalf("stream with token = %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestCustomAuthenticator(t *testing.T) {
+	custom := auth.AuthenticatorFunc(func(r *http.Request) (auth.Principal, error) {
+		if r.Header.Get("X-Test-Auth") != "yes" {
+			return auth.Principal{}, auth.ErrForbidden
+		}
+		return auth.Principal{Subject: "custom-user", Source: "custom"}, nil
+	})
+	cfg := authTestConfig()
+	cfg.Auth.PublicPaths = nil
+	h := NewHandler(cfg, &fakeRunner{output: "ok"}, Metadata{}, Options{Authenticator: custom})
+
+	// Authenticator is used even though Bearer tokens are configured.
+	req := httptest.NewRequest(http.MethodPost, "/v1/run", strings.NewReader(`{"input":"hi"}`))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", rec.Code)
+	}
+
+	// Health is protected when public_paths is empty.
+	req = httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("healthz status = %d, want 403", rec.Code)
+	}
+
+	req = httptest.NewRequest(http.MethodPost, "/v1/run", strings.NewReader(`{"input":"hi"}`))
+	req.Header.Set("X-Test-Auth", "yes")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestAuthFailClosedWithoutTokens(t *testing.T) {
+	cfg := authTestConfig()
+	cfg.Auth.Tokens = nil
+	h := NewHandler(cfg, &fakeRunner{output: "ok"}, Metadata{})
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/run", strings.NewReader(`{"input":"hi"}`))
+	req.Header.Set("Authorization", "Bearer anything")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401", rec.Code)
+	}
+}
+
+func TestAuthDisabledByDefault(t *testing.T) {
+	h := NewHandler(testConfig(), &fakeRunner{output: "ok"}, Metadata{})
+	req := httptest.NewRequest(http.MethodPost, "/v1/run", strings.NewReader(`{"input":"hi"}`))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
 }
 
 func TestHealthAndMetadata(t *testing.T) {

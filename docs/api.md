@@ -143,8 +143,65 @@ func LazelTools(deps lazeltool.Deps) ([]lazeltool.Tool, error) {
 - `GET /readyz` — readiness
 - `GET /metadata` — agent name, description and model
 
+## Authentication
+
+HTTP API authentication is pluggable. The default implementation is stateless Bearer tokens:
+
+```yaml
+auth:
+  enabled: true          # false by default
+  mode: bearer           # only built-in mode
+  tokens: []             # secrets; prefer env or tokens_file
+  tokens_file: ""        # one token per line, # comments ignored
+  public_paths: ["/healthz", "/readyz"]
+  reject_anonymous: true
+  audit_principal: true
+```
+
+- `Authorization: Bearer <token>` is required for `/v1/run`, `/v1/stream`, `/metadata` unless
+  the path is listed in `auth.public_paths`.
+- `auth.enabled: true` with no configured tokens is fail-closed: every protected request gets
+  `401`.
+- `401` responses include `WWW-Authenticate: Bearer` and `{"error":"unauthorized"}`.
+- Tokens are compared in constant time and never logged; audit logs contain only the principal
+  subject/source and path.
+
+Tokens can be supplied via env:
+
+```bash
+LAZEL_AUTH_ENABLED=true
+LAZEL_AUTH_TOKENS="token-one,token-two"
+```
+
+### Custom authenticators
+
+Implement `auth.Authenticator` and pass it via `server.Options`:
+
+```go
+type Authenticator interface {
+    Authenticate(r *http.Request) (auth.Principal, error)
+}
+```
+
+Return `auth.ErrUnauthorized` for missing/invalid credentials (HTTP 401) or `auth.ErrForbidden`
+for a valid identity without access (HTTP 403). The authenticated `auth.Principal` is attached
+to `r.Context()` and available to handlers and tools via `auth.PrincipalFromContext(ctx)`.
+
+```go
+h := server.NewHandler(cfg, runner, meta, server.Options{
+    Authenticator: auth.AuthenticatorFunc(func(r *http.Request) (auth.Principal, error) {
+        // validate e.g. JWT / OIDC token here
+        return auth.Principal{Subject: "user-42", Source: "oidc"}, nil
+    }),
+})
+```
+
+Passing a custom authenticator overrides the built-in Bearer authenticator. When
+`cfg.Auth.Enabled` is false and no authenticator is provided, requests pass through with an
+anonymous principal.
+
 ## Configuration
 
 Layered: embedded defaults → file (`-c`/`--config`) → env (`<PREFIX>_*`, default prefix `LAZEL`,
-configurable via `env_prefix`) → flags. Secret fields (`model.api_key`) are excluded from logs
-(`json:"-"`).
+configurable via `env_prefix`) → flags. Secret fields (`model.api_key`, `auth.tokens`) are excluded
+from logs (`json:"-"`).
