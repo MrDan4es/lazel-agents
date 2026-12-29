@@ -116,13 +116,15 @@ package main
 import (
 \t"context"
 \t"embed"
+\t"fmt"
+\t"os"
 
 \t"github.com/mrdan4es/lazel-agents/runtime"
 """ + imports + """
 )
 """ + embed_decl + """
 func main() {
-\t_ = runtime.Run(context.Background(), runtime.Options{
+\tif err := runtime.Run(context.Background(), runtime.Options{
 \t\tName:        """ + _go_str(ctx.attr.agent_name) + """,
 \t\tDescription: """ + _go_str(ctx.attr.description) + """,
 \t\tModel:       """ + _go_str(ctx.attr.model) + """,
@@ -135,7 +137,10 @@ func main() {
 \t\tPlugins: []runtime.PluginFactory{
 """ + plugin_factories_block + """
 \t\t},
-\t})
+\t}); err != nil {
+\t\t_, _ = fmt.Fprintln(os.Stderr, err)
+\t\tos.Exit(1)
+\t}
 }
 """
     ctx.actions.write(output = ctx.outputs.bootstrap, content = content)

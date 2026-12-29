@@ -9,7 +9,7 @@ load("@rules_pkg//pkg:tar.bzl", "pkg_tar")
 BASE_IMAGE_REPO = Label("@distroless_static_linux_amd64")
 BASE_IMAGE_NAME = "gcr.io/distroless/static-debian12:nonroot"
 BASE_IMAGE_DIGEST = "sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab"
-IMAGE_VERSION = "0.2.0"
+IMAGE_VERSION = "0.2.1"
 NON_ROOT_USER = "65532"
 
 def _single_line(value):

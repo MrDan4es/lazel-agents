@@ -110,10 +110,12 @@ func runApp(ctx context.Context, opts Options) error {
 
 	serverOpts := server.Options{Routes: routes}
 	appOpts := fx.Options(
-		fx.Supply(loaded, logger, serverOpts, meta),
+		fx.Supply(loaded, logger, meta),
 		fx.Provide(
 			func() agentapi.Runner { return svc },
-			server.New,
+			func(lc fx.Lifecycle, cfg *config.AgentConfig, log *zlog.Logger, runner agentapi.Runner, meta server.Metadata) *server.Server {
+				return server.New(lc, cfg, log, runner, meta, serverOpts)
+			},
 		),
 		fx.Invoke(func(lc fx.Lifecycle) {
 			lc.Append(fx.Hook{
