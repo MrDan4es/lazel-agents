@@ -5,9 +5,12 @@ package config
 import (
 	"bytes"
 	"context"
+	"encoding"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"reflect"
 	"strings"
 	"time"
 
@@ -180,10 +183,23 @@ func (c *AgentConfig) PluginDefaults() ToolConfig {
 	return cfg
 }
 
+// SectionDefaults is an embedded YAML snippet for tools.<name> or
+// plugins.<name>, supplied by lazeltool()/lazel_plugin() config_defaults.
+type SectionDefaults struct {
+	Scope string // "tools" or "plugins"
+	Name  string // target namespace
+	Data  []byte
+}
+
 // Options tunes configuration loading.
 type Options struct {
 	// EnvPrefix overrides the default "LAZEL" environment prefix.
 	EnvPrefix string
+
+	// SectionDefaults are per-tool/per-plugin defaults embedded by the
+	// generated bootstrap. They have lower precedence than agent defaults,
+	// config file, env and flags.
+	SectionDefaults []SectionDefaults
 }
 
 // Load reads configuration from the given embedded defaults, the optional
@@ -229,6 +245,9 @@ func LoadWithOptions(defaults []byte, configFilename string, opts Options) (*Age
 	v.SetEnvPrefix(c.EnvPrefix())
 	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_", "-", "_"))
 
+	if err := applySectionDefaults(v, opts.SectionDefaults); err != nil {
+		return nil, err
+	}
 	if err := v.ReadConfig(bytes.NewReader(defaults)); err != nil {
 		return nil, err
 	}
@@ -295,28 +314,153 @@ func (c *AgentConfig) Validate() error {
 // LoadTool decodes the namespace tools.<name> into out. The namespace is
 // merged over global tools.defaults when present.
 func (c *AgentConfig) LoadTool(name string, out any) error {
-	return decodeNamespace(c.Tools, name, out)
+	return c.loadNamespace("tools", c.Tools, name, out)
 }
 
 // LoadPlugin decodes the namespace plugins.<name> into out. The namespace is
 // merged over global plugins.defaults when present.
 func (c *AgentConfig) LoadPlugin(name string, out any) error {
-	return decodeNamespace(c.Plugins, name, out)
+	return c.loadNamespace("plugins", c.Plugins, name, out)
 }
 
-func decodeNamespace(sections map[string]any, name string, out any) error {
+func (c *AgentConfig) loadNamespace(scope string, sections map[string]any, name string, out any) error {
 	merged := map[string]any{}
 	if d, ok := sections["defaults"].(map[string]any); ok {
 		for k, v := range d {
-			merged[k] = v
+			merged[k] = cloneMapValue(v)
 		}
 	}
 	if t, ok := sections[name].(map[string]any); ok {
 		for k, v := range t {
-			merged[k] = v
+			merged[k] = cloneMapValue(v)
 		}
 	}
+	if out != nil {
+		applyEnvOverrides(c.EnvPrefix(), scope, name, reflect.TypeOf(out), merged, nil)
+	}
 	return decode(merged, out)
+}
+
+func applySectionDefaults(v *viper.Viper, sections []SectionDefaults) error {
+	for _, sd := range sections {
+		scope := strings.ToLower(strings.TrimSpace(sd.Scope))
+		name := strings.TrimSpace(sd.Name)
+		if scope != "tools" && scope != "plugins" {
+			return fmt.Errorf("config: unknown section defaults scope %q", sd.Scope)
+		}
+		if name == "" || len(bytes.TrimSpace(sd.Data)) == 0 {
+			continue
+		}
+		sub := viper.New()
+		sub.SetConfigType("yml")
+		if err := sub.ReadConfig(bytes.NewReader(sd.Data)); err != nil {
+			return fmt.Errorf("config: parse %s.%s defaults: %w", scope, name, err)
+		}
+		flattenDefaults(sub.AllSettings(), scope+"."+name, v.SetDefault)
+	}
+	return nil
+}
+
+func flattenDefaults(settings map[string]any, prefix string, set func(string, any)) {
+	for key, value := range settings {
+		full := prefix + "." + key
+		if nested, ok := value.(map[string]any); ok {
+			flattenDefaults(nested, full, set)
+			continue
+		}
+		set(full, value)
+	}
+}
+
+var textUnmarshalerType = reflect.TypeFor[encoding.TextUnmarshaler]()
+
+func applyEnvOverrides(prefix, scope, name string, outType reflect.Type, target map[string]any, path []string) {
+	for outType.Kind() == reflect.Pointer {
+		outType = outType.Elem()
+	}
+	if outType.Kind() != reflect.Struct {
+		return
+	}
+	for i := 0; i < outType.NumField(); i++ {
+		field := outType.Field(i)
+		if field.PkgPath != "" {
+			continue
+		}
+		fieldName, squash, skip := mapstructureFieldName(field)
+		if skip {
+			continue
+		}
+		fieldType := field.Type
+		for fieldType.Kind() == reflect.Pointer {
+			fieldType = fieldType.Elem()
+		}
+		childPath := path
+		if !squash {
+			childPath = append(append([]string(nil), path...), fieldName)
+		}
+		if fieldType.Kind() == reflect.Struct && fieldType != reflect.TypeOf(time.Duration(0)) &&
+			!reflect.PointerTo(fieldType).Implements(textUnmarshalerType) &&
+			!fieldType.Implements(textUnmarshalerType) {
+			applyEnvOverrides(prefix, scope, name, fieldType, target, childPath)
+			continue
+		}
+		envKey := namespaceEnvKey(prefix, scope, name, childPath)
+		if raw, ok := os.LookupEnv(envKey); ok {
+			setNestedMap(target, childPath, raw)
+		}
+	}
+}
+
+func mapstructureFieldName(field reflect.StructField) (name string, squash, skip bool) {
+	tag := field.Tag.Get("mapstructure")
+	if tag == "-" {
+		return "", false, true
+	}
+	parts := strings.Split(tag, ",")
+	name = strings.TrimSpace(parts[0])
+	for _, opt := range parts[1:] {
+		if opt == "squash" {
+			squash = true
+		}
+	}
+	if name == "" {
+		name = strings.ToLower(field.Name)
+	}
+	return name, squash, false
+}
+
+func namespaceEnvKey(prefix, scope, name string, path []string) string {
+	parts := append([]string{prefix, scope, name}, path...)
+	key := strings.Join(parts, "_")
+	return strings.ToUpper(strings.NewReplacer("-", "_", ".", "_").Replace(key))
+}
+
+func cloneMapValue(v any) any {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return v
+	}
+	out := make(map[string]any, len(m))
+	for k, val := range m {
+		out[k] = cloneMapValue(val)
+	}
+	return out
+}
+
+func setNestedMap(target map[string]any, path []string, value any) {
+	if len(path) == 0 {
+		return
+	}
+	cur := target
+	for _, part := range path[:len(path)-1] {
+		next, ok := cur[part].(map[string]any)
+		if !ok {
+			next = map[string]any{}
+			cur[part] = next
+		}
+		cur = next
+	}
+	cur[path[len(path)-1]] = value
 }
 
 func decode(in any, out any) error {

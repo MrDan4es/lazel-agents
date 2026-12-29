@@ -6,6 +6,7 @@ import (
 	"context"
 
 	"github.com/mrdan4es/lazel-agents/runtime/auth"
+	"github.com/mrdan4es/lazel-agents/runtime/runcontext"
 )
 
 // Request is one agent turn. Principal comes from trusted authentication, while
@@ -15,7 +16,7 @@ type Request struct {
 	Input     string
 	SessionID string
 	Principal auth.Principal
-	Metadata  map[string]string
+	Metadata  runcontext.Metadata
 }
 
 // Result is the outcome of one agent turn.

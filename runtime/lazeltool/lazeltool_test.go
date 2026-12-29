@@ -61,6 +61,7 @@ func (f *fakeDeps) LoadConfig(key string, out any) error {
 
 func (f *fakeDeps) Logger(context.Context) *zlog.Logger { return nil }
 func (f *fakeDeps) AgentName() string                   { return "test_agent" }
+func (f *fakeDeps) Namespace() string                   { return "search" }
 
 type searchCfg struct {
 	Endpoint string `mapstructure:"endpoint"`

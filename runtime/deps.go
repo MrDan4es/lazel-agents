@@ -106,10 +106,17 @@ type runtimeDeps struct {
 	agentName string
 	cfg       *config.AgentConfig
 	scope     string
+	namespace string
 }
 
 func newRuntimeDeps(state *runtimeState, cfg *config.AgentConfig, agentName, scope string) *runtimeDeps {
 	return &runtimeDeps{state: state, cfg: cfg, agentName: agentName, scope: scope}
+}
+
+func (d *runtimeDeps) withNamespace(name string) *runtimeDeps {
+	clone := *d
+	clone.namespace = name
+	return &clone
 }
 
 func (d *runtimeDeps) LoadConfig(key string, out any) error {
@@ -124,6 +131,8 @@ func (d *runtimeDeps) Logger(ctx context.Context) *zlog.Logger {
 }
 
 func (d *runtimeDeps) AgentName() string { return d.agentName }
+
+func (d *runtimeDeps) Namespace() string { return d.namespace }
 
 func (d *runtimeDeps) Metadata() agentapi.Metadata {
 	if d.state == nil {

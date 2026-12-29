@@ -2,7 +2,10 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 go_library(
     name = "runcontext",
-    srcs = ["runcontext.go"],
+    srcs = [
+        "keys.go",
+        "runcontext.go",
+    ],
     importpath = "github.com/mrdan4es/lazel-agents/runtime/runcontext",
     visibility = ["//visibility:public"],
     deps = ["//runtime/auth"],

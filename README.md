@@ -247,7 +247,10 @@ run-context and artifact contracts.
   hooks (`OnStart`/`OnStop`/`Close`), extra HTTP routes and optional custom session storage; plugin
   config under `plugins.<name>.*`.
 - Per-run context (`lazeltool.RequestFromContext`) with trusted principal/metadata and structured
-  run artifacts (`SetArtifact`/`AppendArtifact`) returned through `/v1/run` and SSE `done`.
+  run artifacts, plus typed `runcontext.Key[T]` / `ArtifactKey[T]` APIs returned through `/v1/run`
+  and SSE `done`.
+- Typed service keys (`lazelservice.Key[T]`), typed `lazeltool.LoadConfig[T]` with validation and
+  embedded per-tool/per-plugin `config_defaults`.
 - Per-session serialization of concurrent runs and `ResetSession` support.
 - HTTP API: `POST /v1/run`, `POST /v1/stream` (SSE), `GET /healthz`, `GET /readyz`,
   `GET /metadata`, plus plugin routes.
@@ -267,7 +270,7 @@ Lazel is consumed as a bzlmod module. Pick the revision you want (use a commit s
 # MODULE.bazel in your repository
 module(name = "my_agents")
 
-bazel_dep(name = "lazel_agents", version = "0.2.1")
+bazel_dep(name = "lazel_agents", version = "0.3.0")
 git_override(
     module_name = "lazel_agents",
     remote = "https://github.com/MrDan4es/lazel-agents.git",
@@ -284,8 +287,8 @@ load("@lazel_agents//:defs.bzl", "lazel_agent", "lazel_plugin", "lazel_tool")
 `git_override` is the only Bazel setup step: the module brings its own `rules_go`, `rules_oci`,
 `rules_pkg` and distroless base image pin. Go code imports the runtime as
 `github.com/mrdan4es/lazel-agents/runtime/...`; for standalone Go modules (outside Bazel) use
-`go get github.com/mrdan4es/lazel-agents/runtime@v0.2.1` (the module has its own `go.mod` in
-`runtime/`, so Go expects a `runtime/v0.2.1` tag).
+`go get github.com/mrdan4es/lazel-agents/runtime@v0.3.0` (the module has its own `go.mod` in
+`runtime/`, so Go expects a `runtime/v0.3.0` tag).
 
 ## Getting started
 
@@ -335,11 +338,12 @@ container usage.
 
 ## Project status
 
-Early development (`v0.2.1`, design v0.9). The Starlark rules, Go runtime, AST tool generator,
+Early development (`v0.3.0`, design v0.9). The Starlark rules, Go runtime, AST tool generator,
 plugins/service registry/lifecycle, per-run context and artifacts, custom sessions, examples and
 OCI image target are implemented and covered by tests; metrics/telemetry, proxy-aware HTTP
-configuration and production hardening are still ahead. APIs may change before 1.0. `v0.2.1`
-fixes bootstrap error reporting and delivery of plugin routes through the Fx server provider.
+configuration and production hardening are still ahead. APIs may change before 1.0. `v0.3.0`
+introduces typed run-context/artifact keys, typed service keys, typed config loading with
+validation and embedded per-tool/per-plugin `config_defaults` (and includes the 0.2.1 fixes).
 
 ## Documentation
 

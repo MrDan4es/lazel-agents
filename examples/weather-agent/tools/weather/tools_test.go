@@ -27,6 +27,7 @@ func (f fakeDeps) LoadConfig(_ string, out any) error {
 
 func (fakeDeps) Logger(context.Context) *zlog.Logger { return nil }
 func (fakeDeps) AgentName() string                   { return "weather_agent" }
+func (fakeDeps) Namespace() string                   { return "weather" }
 
 var _ lazeltool.Deps = fakeDeps{}
 

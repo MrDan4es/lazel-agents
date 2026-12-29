@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/tool"
@@ -31,6 +32,58 @@ type Deps interface {
 
 	// AgentName returns the agent name for logs and metadata.
 	AgentName() string
+
+	// Namespace returns the current tool/plugin target name (the config
+	// namespace under tools.<name> or plugins.<name>).
+	Namespace() string
+}
+
+type configValidator interface {
+	Validate() error
+}
+
+// LoadConfig decodes the current Deps namespace into a typed config and calls
+// Validate() when implemented.
+func LoadConfig[T any](deps Deps) (*T, error) {
+	if deps == nil {
+		return nil, errors.New("lazeltool: deps is nil")
+	}
+	ns := strings.TrimSpace(deps.Namespace())
+	if ns == "" {
+		return nil, errors.New("lazeltool: deps namespace is empty")
+	}
+	var cfg T
+	if err := deps.LoadConfig(ns, &cfg); err != nil {
+		return nil, fmt.Errorf("lazeltool: load config %q: %w", ns, err)
+	}
+	if v, ok := any(&cfg).(configValidator); ok {
+		if err := v.Validate(); err != nil {
+			return nil, fmt.Errorf("lazeltool: invalid config %q: %w", ns, err)
+		}
+	}
+	return &cfg, nil
+}
+
+func loadConfigSection(deps Deps, key string, out any) error {
+	if deps == nil {
+		return errors.New("lazeltool: deps is nil")
+	}
+	key = strings.TrimSpace(key)
+	if key == "" {
+		key = strings.TrimSpace(deps.Namespace())
+	}
+	if key == "" {
+		return errors.New("lazeltool: config namespace is empty")
+	}
+	if err := deps.LoadConfig(key, out); err != nil {
+		return fmt.Errorf("lazeltool: load config %q: %w", key, err)
+	}
+	if v, ok := out.(configValidator); ok {
+		if err := v.Validate(); err != nil {
+			return fmt.Errorf("lazeltool: invalid config %q: %w", key, err)
+		}
+	}
+	return nil
 }
 
 // Tool is an executable tool that can participate in the process lifecycle.
@@ -114,8 +167,8 @@ func FuncWithConfig[In, Out, Cfg any](
 		return nil, fmt.Errorf("lazeltool: handler for %q is nil", name)
 	}
 	var cfg Cfg
-	if err := deps.LoadConfig(key, &cfg); err != nil {
-		return nil, fmt.Errorf("lazeltool: load config %q for tool %q: %w", key, name, err)
+	if err := loadConfigSection(deps, key, &cfg); err != nil {
+		return nil, fmt.Errorf("lazeltool: load config for tool %q: %w", name, err)
 	}
 	return Func(name, description, func(ctx context.Context, in In) (Out, error) {
 		return fn(ctx, in, &cfg)

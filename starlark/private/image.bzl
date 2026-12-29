@@ -2,6 +2,7 @@
 
 load("@rules_oci//oci:defs.bzl", "oci_image", "oci_load")
 load("@rules_pkg//pkg:tar.bzl", "pkg_tar")
+load(":providers.bzl", "AgentPluginInfo", "AgentToolInfo")
 
 # Keep in sync with the oci.pull() call in MODULE.bazel.
 # Label() resolves the repository in this module's repo mapping, so consumers
@@ -9,7 +10,7 @@ load("@rules_pkg//pkg:tar.bzl", "pkg_tar")
 BASE_IMAGE_REPO = Label("@distroless_static_linux_amd64")
 BASE_IMAGE_NAME = "gcr.io/distroless/static-debian12:nonroot"
 BASE_IMAGE_DIGEST = "sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab"
-IMAGE_VERSION = "0.2.1"
+IMAGE_VERSION = "0.3.0"
 NON_ROOT_USER = "65532"
 
 def _single_line(value):
@@ -20,12 +21,21 @@ def _image_labels_impl(ctx):
     args.add("-out", ctx.outputs.labels.path)
     for key in sorted(ctx.attr.labels.keys()):
         args.add("-label", "%s=%s" % (key, ctx.attr.labels[key]))
-    args.add_all(ctx.files.sources)
+    inputs = list(ctx.files.sources)
+    for tool in ctx.attr.tools:
+        info = tool[AgentToolInfo]
+        if info.config_defaults:
+            inputs.append(info.config_defaults)
+    for plugin in ctx.attr.plugins:
+        info = plugin[AgentPluginInfo]
+        if info.config_defaults:
+            inputs.append(info.config_defaults)
+    args.add_all(inputs)
 
     ctx.actions.run(
         executable = ctx.executable._validator,
         arguments = [args],
-        inputs = ctx.files.sources,
+        inputs = inputs,
         outputs = [ctx.outputs.labels],
         tools = [ctx.executable._validator],
         mnemonic = "LazelImageLabels",
@@ -38,6 +48,8 @@ _image_labels = rule(
     attrs = {
         "labels": attr.string_dict(),
         "sources": attr.label_list(allow_files = True),
+        "tools": attr.label_list(providers = [AgentToolInfo]),
+        "plugins": attr.label_list(providers = [AgentPluginInfo]),
         "_validator": attr.label(
             default = Label("//tools/validator:validator"),
             executable = True,
@@ -57,6 +69,8 @@ def lazel_image(
         env_prefix = "LAZEL",
         config_defaults = None,
         descriptor = None,
+        tools = None,
+        plugins = None,
         visibility = None):
     """Declares OCI image, tarball and validation targets for an agent.
 
@@ -103,6 +117,8 @@ def lazel_image(
         name = name + "_image_labels",
         labels = labels,
         sources = sources,
+        tools = tools or [],
+        plugins = plugins or [],
         visibility = ["//visibility:private"],
     )
 

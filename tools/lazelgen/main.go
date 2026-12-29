@@ -437,8 +437,8 @@ func generate(fset *token.FileSet, files []*ast.File, namespace string) ([]byte,
 			call = instances[tool.receiverType] + "." + tool.funcName
 		}
 		if tool.hasConfig {
-			fmt.Fprintf(&b, "\t%s, err := lazeltool.FuncWithConfig(deps, %s, %s, %s, %s)\n",
-				varName, strconv.Quote(namespace), name, desc, call)
+			fmt.Fprintf(&b, "\t%s, err := lazeltool.FuncWithConfig(deps, \"\", %s, %s, %s)\n",
+				varName, name, desc, call)
 		} else {
 			fmt.Fprintf(&b, "\t%s, err := lazeltool.Func(%s, %s, %s)\n",
 				varName, name, desc, call)

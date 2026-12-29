@@ -6,7 +6,7 @@ AgentToolInfo = provider(
         "name": "Tool namespace (configuration prefix tools.<name>).",
         "importpath": "Go import path of the user go_library.",
         "library": "Label of the user go_library.",
-        "config_defaults": "Optional Label of the tool config_defaults YAML.",
+        "config_defaults": "Optional File of the tool config_defaults YAML.",
     },
 )
 
@@ -16,6 +16,7 @@ AgentPluginInfo = provider(
         "name": "Plugin namespace (configuration prefix plugins.<name>).",
         "importpath": "Go import path of the user go_library.",
         "library": "Label of the user go_library.",
+        "config_defaults": "Optional File of the plugin config_defaults YAML.",
     },
 )
 

@@ -19,14 +19,15 @@ import (
 	"github.com/mrdan4es/lazel-agents/runtime/auth"
 	"github.com/mrdan4es/lazel-agents/runtime/config"
 	"github.com/mrdan4es/lazel-agents/runtime/lazelplugin"
+	"github.com/mrdan4es/lazel-agents/runtime/runcontext"
 	"github.com/mrdan4es/lazel-agents/runtime/zlog"
 )
 
 // RunRequest is the POST /v1/run and POST /v1/stream payload.
 type RunRequest struct {
-	Input     string            `json:"input"`
-	SessionID string            `json:"session_id,omitempty"`
-	Metadata  map[string]string `json:"metadata,omitempty"`
+	Input     string              `json:"input"`
+	SessionID string              `json:"session_id,omitempty"`
+	Metadata  runcontext.Metadata `json:"metadata,omitempty"`
 }
 
 // RunResponse is the POST /v1/run response.

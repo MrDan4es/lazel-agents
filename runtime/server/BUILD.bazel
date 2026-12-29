@@ -10,6 +10,7 @@ go_library(
         "//runtime/auth",
         "//runtime/config",
         "//runtime/lazelplugin",
+        "//runtime/runcontext",
         "//runtime/zlog",
         "@org_uber_go_fx//:fx",
     ],

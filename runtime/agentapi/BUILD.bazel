@@ -5,5 +5,8 @@ go_library(
     srcs = ["agentapi.go"],
     importpath = "github.com/mrdan4es/lazel-agents/runtime/agentapi",
     visibility = ["//visibility:public"],
-    deps = ["//runtime/auth"],
+    deps = [
+        "//runtime/auth",
+        "//runtime/runcontext",
+    ],
 )

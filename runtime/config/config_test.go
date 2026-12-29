@@ -261,3 +261,45 @@ plugins:
 		t.Fatal("unknown plugin should default to enabled")
 	}
 }
+
+func TestSectionDefaultsAndEnvAbsentFromDefaults(t *testing.T) {
+	t.Setenv("LAZEL_PLUGINS_CORE_BOT_TOKEN", "env-secret")
+	t.Setenv("LAZEL_PLUGINS_CORE_POSTGRES_PORT", "6543")
+	t.Setenv("LAZEL_TOOLS_SEARCH_ENDPOINT", "http://env-search")
+
+	defaults := []byte(`
+plugins:
+  core:
+    enabled: true
+`)
+	sections := []SectionDefaults{
+		{Scope: "plugins", Name: "core", Data: []byte("postgres:\n  host: localhost\n  port: 5432\n")},
+		{Scope: "tools", Name: "search", Data: []byte("endpoint: http://default-search\n")},
+	}
+	cfg, err := LoadWithOptions(defaults, "", Options{SectionDefaults: sections})
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	var pluginCfg struct {
+		Postgres struct {
+			Host string `mapstructure:"host"`
+			Port int    `mapstructure:"port"`
+		} `mapstructure:"postgres"`
+		BotToken string `mapstructure:"bot_token"`
+	}
+	if err := cfg.LoadPlugin("core", &pluginCfg); err != nil {
+		t.Fatalf("LoadPlugin: %v", err)
+	}
+	if pluginCfg.Postgres.Host != "localhost" || pluginCfg.Postgres.Port != 6543 || pluginCfg.BotToken != "env-secret" {
+		t.Fatalf("plugin config = %+v", pluginCfg)
+	}
+	var toolCfg struct {
+		Endpoint string `mapstructure:"endpoint"`
+	}
+	if err := cfg.LoadTool("search", &toolCfg); err != nil {
+		t.Fatalf("LoadTool: %v", err)
+	}
+	if toolCfg.Endpoint != "http://env-search" {
+		t.Fatalf("tool endpoint = %q", toolCfg.Endpoint)
+	}
+}

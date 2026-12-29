@@ -11,6 +11,7 @@ import (
 	"github.com/mrdan4es/lazel-agents/runtime/agentapi"
 	"github.com/mrdan4es/lazel-agents/runtime/config"
 	"github.com/mrdan4es/lazel-agents/runtime/lazelplugin"
+	"github.com/mrdan4es/lazel-agents/runtime/lazelservice"
 	"github.com/mrdan4es/lazel-agents/runtime/lazeltool"
 	"github.com/mrdan4es/lazel-agents/runtime/zlog"
 )
@@ -292,5 +293,80 @@ func TestPluginCanProvideSessionService(t *testing.T) {
 	toolDeps := newRuntimeDeps(state, cfg, "a", "tools")
 	if _, err := lazeltool.ResolveSession(toolDeps); err != nil {
 		t.Fatalf("ResolveSession: %v", err)
+	}
+}
+
+type typedPluginConfig struct {
+	Endpoint string `mapstructure:"endpoint"`
+}
+
+func (c *typedPluginConfig) Validate() error {
+	if c.Endpoint == "" {
+		return errors.New("endpoint is required")
+	}
+	return nil
+}
+
+type typedTestService struct{ value string }
+
+func TestTypedConfigAndServiceKeysAcrossPluginAndTool(t *testing.T) {
+	defaults := []byte("plugins:\n  core:\n    enabled: true\n    endpoint: http://plugin\ntools:\n  search:\n    enabled: true\n")
+	cfg, err := config.Load(defaults, "")
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	state := newRuntimeState(agentapi.Metadata{})
+	serviceKey := lazelservice.NewKey[*typedTestService]("test.typed.service")
+
+	pluginOpts := Options{
+		Name: "a",
+		Plugins: []PluginFactory{{
+			Name: "core",
+			Factory: func(deps lazelplugin.Deps) (lazelplugin.Plugin, error) {
+				if deps.Namespace() != "core" {
+					return nil, errors.New("unexpected plugin namespace: " + deps.Namespace())
+				}
+				pc, err := lazeltool.LoadConfig[typedPluginConfig](deps)
+				if err != nil {
+					return nil, err
+				}
+				if pc.Endpoint != "http://plugin" {
+					return nil, errors.New("unexpected endpoint: " + pc.Endpoint)
+				}
+				if err := serviceKey.Provide(deps, &typedTestService{value: "provided"}); err != nil {
+					return nil, err
+				}
+				return &testPlugin{name: "core"}, nil
+			},
+		}},
+	}
+	plugins, err := buildPlugins(pluginOpts, cfg, zlog.Nop(), newRuntimeDeps(state, cfg, "a", "plugins"))
+	if err != nil || len(plugins) != 1 {
+		t.Fatalf("buildPlugins: %v, %v", plugins, err)
+	}
+
+	var resolved *typedTestService
+	toolOpts := Options{
+		Name: "a",
+		Tools: []ToolFactory{{
+			Name: "search",
+			Factory: func(deps lazeltool.Deps) ([]lazeltool.Tool, error) {
+				if deps.Namespace() != "search" {
+					return nil, errors.New("unexpected tool namespace: " + deps.Namespace())
+				}
+				svc, err := serviceKey.Resolve(deps)
+				if err != nil {
+					return nil, err
+				}
+				resolved = svc
+				return nil, nil
+			},
+		}},
+	}
+	if _, _, err := buildToolsWithDeps(toolOpts, cfg, zlog.Nop(), newRuntimeDeps(state, cfg, "a", "tools")); err != nil {
+		t.Fatalf("buildTools: %v", err)
+	}
+	if resolved == nil || resolved.value != "provided" {
+		t.Fatalf("resolved service = %+v", resolved)
 	}
 }

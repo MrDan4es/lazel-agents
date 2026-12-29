@@ -171,6 +171,43 @@ if err := lazeltool.AppendArtifact(ctx, "proposals", map[string]any{"id": "p1"})
 Artifacts are JSON-serializable values returned by `Runner.Run` (`agentapi.Result.Artifacts`)
 and included in `/v1/run` and the SSE `done` event.
 
+### Typed run context and artifacts
+
+Declare keys once in a shared application package:
+
+```go
+var (
+    ChatID    = runcontext.Int64Key("niff.chat_id")
+    ChatType  = runcontext.StringKey("niff.chat_type")
+    Proposals = runcontext.NewArtifactKey[[]ProposalRef]("proposals")
+)
+```
+
+`agentapi.Request.Metadata` is `runcontext.Metadata` (a wire-compatible
+`map[string]string`):
+
+```go
+meta := runcontext.NewMetadata()
+_ = ChatID.Set(&meta, 42)
+_ = ChatType.Set(&meta, "private")
+req := agentapi.Request{Input: "hi", Metadata: meta}
+```
+
+Tools read typed values and artifacts:
+
+```go
+chatID, ok := ChatID.FromContext(ctx)              // int64, bool
+if v, err := ChatID.LookupContext(ctx); err == nil { ... }
+
+if err := Proposals.Set(ctx, refs); err != nil { ... }
+if typed, ok, err := Proposals.FromContext(ctx); err == nil && ok { ... }
+```
+
+Available key constructors: `StringKey`, `Int64Key`, `BoolKey`, `JSONKey[T]`,
+`NewKey[T](name, Codec[T])`. `runcontext.AppendArtifact(ctx, key, value)` appends
+to a slice artifact key. The old string-key helpers (`lazeltool.SetArtifact`,
+`RequestFromContext(ctx).Metadata["..."]`) remain compatible.
+
 ## Plugins: services, lifecycle and routes
 
 ```python
@@ -194,16 +231,58 @@ A plugin `go_library` exports:
 func LazelPlugin(deps lazeltoolplugin.Deps) (lazeltoolplugin.Plugin, error)
 ```
 
-Plugin config lives under `plugins.<name>.*` (`deps.LoadConfig("<name>", &cfg)`).
-Plugins are constructed before tool factories, so they can provide shared services:
+Plugin config lives under `plugins.<name>.*`; plugins are constructed before tool
+factories, so they can provide shared services.
+
+Typed config loading (namespace is taken from the current plugin/tool target and
+`Validate()` is called automatically):
 
 ```go
-if err := lazeltool.Provide(deps, "db", pool); err != nil { ... }
-if err := lazeltool.Resolve[SomeService](toolDeps, "db"); err != nil { ... }
+type Config struct {
+    Postgres PostgresConfig `mapstructure:"postgres"`
+}
+
+func (c *Config) Validate() error { ... }
+
+func LazelPlugin(deps lazelplugin.Deps) (lazelplugin.Plugin, error) {
+    cfg, err := lazeltool.LoadConfig[Config](deps)
+    ...
+}
+```
+
+`config_defaults` on `lazel_plugin()` / `lazeltool()` is embedded into the
+bootstrap and merged as the lowest-priority defaults layer:
+`tool/plugin defaults < agent defaults < file < env < flags`. Environment
+variables are resolved for every mapstructure field, even when the field is not
+present in YAML defaults.
+
+Typed service registry keys (shared by plugins and tools via a common Go package):
+
+```go
+// internal/niffservices/keys.go
+var (
+    Graph    = lazelservice.NewKey[*graph.Service]("niff.graph")
+    Identity = lazelservice.NewKey[auth.TelegramEnsurer]("niff.identity")
+)
+
+// plugin
+if err := niffservices.Graph.Provide(deps, graphSvc); err != nil { ... }
+
+// tool
+graphSvc, err := niffservices.Graph.Resolve(deps)
+```
+
+Lifecycle helpers and session key:
+
+```go
 if err := lazeltool.OnStart(deps, func(ctx context.Context) error { ... }); err != nil { ... }
 if err := lazeltool.OnStop(deps, func(ctx context.Context) error { ... }); err != nil { ... }
 if err := lazeltool.ProvideSession(deps, sessions); err != nil { ... }
+// or lazelservice.Session.Provide(deps, sessions) / lazelservice.Session.Resolve(deps)
 ```
+
+String-keyed `lazeltool.Provide`/`Resolve` and `Deps.LoadConfig(key, out)` remain
+available as deprecated compatibility APIs.
 
 Optional plugin interfaces: `OnStart(context.Context) error`,
 `OnStop(context.Context) error`, `Close() error`. Hooks run before the HTTP server starts

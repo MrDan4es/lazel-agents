@@ -18,6 +18,7 @@ func (fakeDeps) LoadConfig(_ string, out any) error {
 
 func (fakeDeps) Logger(context.Context) *zlog.Logger { return nil }
 func (fakeDeps) AgentName() string                   { return "todo_agent" }
+func (fakeDeps) Namespace() string                   { return "todo" }
 
 func TestLazelCleanupClosesInstance(t *testing.T) {
 	tools, err := LazelTools(fakeDeps{})

@@ -20,7 +20,7 @@ type Context struct {
 	RunID     string
 	SessionID string
 	Principal auth.Principal
-	Metadata  map[string]string
+	Metadata  Metadata
 
 	mu        sync.Mutex
 	artifacts map[string]any
@@ -28,7 +28,7 @@ type Context struct {
 
 // New creates a run context with copied metadata.
 func New(runID, sessionID string, principal auth.Principal, metadata map[string]string) *Context {
-	meta := make(map[string]string, len(metadata))
+	meta := make(Metadata, len(metadata))
 	for k, v := range metadata {
 		meta[k] = v
 	}

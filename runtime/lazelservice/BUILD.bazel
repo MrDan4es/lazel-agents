@@ -1,0 +1,22 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "lazelservice",
+    srcs = ["lazelservice.go"],
+    importpath = "github.com/mrdan4es/lazel-agents/runtime/lazelservice",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//runtime/lazeltool",
+        "@org_golang_google_adk_v2//session",
+    ],
+)
+
+go_test(
+    name = "lazelservice_test",
+    srcs = ["lazelservice_test.go"],
+    embed = [":lazelservice"],
+    deps = [
+        "//runtime/lazeltool",
+        "//runtime/zlog",
+    ],
+)

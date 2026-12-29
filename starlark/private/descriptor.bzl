@@ -68,6 +68,47 @@ descriptor_rule = rule(
     outputs = {"descriptor": "%{name}.json"},
 )
 
+def _config_defaults_gen_impl(ctx):
+    args = ctx.actions.args()
+    args.add("-out", ctx.outputs.out.path)
+    inputs = []
+    for tool in ctx.attr.tools:
+        info = tool[AgentToolInfo]
+        if info.config_defaults:
+            inputs.append(info.config_defaults)
+            args.add("-tool", "%s=%s" % (info.name, info.config_defaults.path))
+    for plugin in ctx.attr.plugins:
+        info = plugin[AgentPluginInfo]
+        if info.config_defaults:
+            inputs.append(info.config_defaults)
+            args.add("-plugin", "%s=%s" % (info.name, info.config_defaults.path))
+    ctx.actions.run(
+        executable = ctx.executable._generator,
+        arguments = [args],
+        inputs = inputs,
+        outputs = [ctx.outputs.out],
+        tools = [ctx.executable._generator],
+        mnemonic = "LazelConfigDefaultsGen",
+        progress_message = "Generating tool/plugin config defaults %{label}",
+    )
+    return [DefaultInfo(files = depset([ctx.outputs.out]))]
+
+config_defaults_rule = rule(
+    implementation = _config_defaults_gen_impl,
+    attrs = {
+        "tools": attr.label_list(providers = [AgentToolInfo]),
+        "plugins": attr.label_list(providers = [AgentPluginInfo]),
+        "_generator": attr.label(
+            default = Label("//tools/defaultsgen:defaultsgen"),
+            executable = True,
+            cfg = "exec",
+            allow_single_file = True,
+        ),
+    },
+    outputs = {"out": "%{name}.go"},
+    doc = "Generates Go source embedding tool/plugin config_defaults YAML.",
+)
+
 def _bootstrap_impl(ctx):
     tool_imports = []
     tool_factories = []
@@ -137,6 +178,7 @@ func main() {
 \t\tPlugins: []runtime.PluginFactory{
 """ + plugin_factories_block + """
 \t\t},
+\t\tDefaults: lazelConfigDefaults,
 \t}); err != nil {
 \t\t_, _ = fmt.Fprintln(os.Stderr, err)
 \t\tos.Exit(1)

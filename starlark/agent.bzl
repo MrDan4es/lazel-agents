@@ -1,7 +1,7 @@
 """lazel_agent() — declarative description of an AI agent."""
 
 load("@rules_go//go:def.bzl", "go_binary", "go_library")
-load("//starlark/private:descriptor.bzl", "bootstrap_rule", "descriptor_rule")
+load("//starlark/private:descriptor.bzl", "bootstrap_rule", "config_defaults_rule", "descriptor_rule")
 load("//starlark/private:image.bzl", "lazel_image")
 
 def _normalize_env_prefix(name, env_prefix):
@@ -99,11 +99,22 @@ def lazel_agent(
     if config_defaults:
         embedsrcs.append(config_defaults)
 
+    # Embedded config_defaults YAML snippets for tools/plugins.
+    config_defaults_rule(
+        name = name + "_config_defaults_gen",
+        tools = tools,
+        plugins = plugins,
+        visibility = ["//visibility:private"],
+    )
+
     # Generated main package. lazeltool() targets forward GoInfo, so they are
     # valid Go dependencies and the bootstrap can import the user libraries.
     go_library(
         name = name + "_bootstrap_lib",
-        srcs = [":" + name + "_bootstrap_gen"],
+        srcs = [
+            ":" + name + "_bootstrap_gen",
+            ":" + name + "_config_defaults_gen",
+        ],
         importpath = "github.com/mrdan4es/lazel-agents/bootstrap/" + name,
         visibility = ["//visibility:private"],
         deps = ["@lazel_agents//runtime:runtime"] + tools + plugins,
@@ -128,5 +139,7 @@ def lazel_agent(
         env_prefix = env_prefix,
         config_defaults = config_defaults,
         descriptor = ":" + name + "_descriptor",
+        tools = tools,
+        plugins = plugins,
         visibility = visibility,
     )

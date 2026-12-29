@@ -16,6 +16,7 @@ import (
 	"github.com/mrdan4es/lazel-agents/runtime/agentapi"
 	"github.com/mrdan4es/lazel-agents/runtime/config"
 	"github.com/mrdan4es/lazel-agents/runtime/lazelplugin"
+	"github.com/mrdan4es/lazel-agents/runtime/lazelservice"
 	"github.com/mrdan4es/lazel-agents/runtime/lazeltool"
 	"github.com/mrdan4es/lazel-agents/runtime/lifecycle"
 	"github.com/mrdan4es/lazel-agents/runtime/server"
@@ -48,7 +49,10 @@ func runApp(ctx context.Context, opts Options) error {
 		}
 	}
 
-	loaded, err := config.LoadWithOptions(defaults, configFlag, config.Options{EnvPrefix: opts.EnvPrefix})
+	loaded, err := config.LoadWithOptions(defaults, configFlag, config.Options{
+		EnvPrefix:       opts.EnvPrefix,
+		SectionDefaults: opts.Defaults,
+	})
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}
@@ -85,7 +89,7 @@ func runApp(ctx context.Context, opts Options) error {
 	}
 
 	var sessions session.Service
-	if svc, resolveErr := lazeltool.ResolveSession(toolDeps); resolveErr == nil {
+	if svc, resolveErr := lazelservice.Session.Resolve(toolDeps); resolveErr == nil {
 		sessions = svc
 	}
 
@@ -198,7 +202,7 @@ func toolLimits(cfg *config.AgentConfig, tl lazeltool.Tool, factories []ToolFact
 }
 
 // buildPlugins calls every enabled plugin factory.
-func buildPlugins(opts Options, cfg *config.AgentConfig, logger *zlog.Logger, deps lazelplugin.Deps) ([]lazelplugin.Plugin, error) {
+func buildPlugins(opts Options, cfg *config.AgentConfig, logger *zlog.Logger, deps *runtimeDeps) ([]lazelplugin.Plugin, error) {
 	var out []lazelplugin.Plugin
 	for _, pf := range opts.Plugins {
 		if !cfg.Plugin(pf.Name).Enabled {
@@ -208,7 +212,7 @@ func buildPlugins(opts Options, cfg *config.AgentConfig, logger *zlog.Logger, de
 		if pf.Factory == nil {
 			return nil, fmt.Errorf("plugin %q factory is nil", pf.Name)
 		}
-		p, err := pf.Factory(deps)
+		p, err := pf.Factory(deps.withNamespace(pf.Name))
 		if err != nil {
 			return nil, fmt.Errorf("plugin %q factory: %w", pf.Name, err)
 		}
@@ -230,7 +234,7 @@ func buildTools(opts Options, cfg *config.AgentConfig, logger *zlog.Logger) ([]l
 
 // buildToolsWithDeps calls every enabled tool factory and returns all tools.
 // Tools whose namespace is disabled (tools.<name>.enabled: false) are skipped.
-func buildToolsWithDeps(opts Options, cfg *config.AgentConfig, logger *zlog.Logger, deps lazeltool.Deps) ([]lazeltool.Tool, *multiCloser, error) {
+func buildToolsWithDeps(opts Options, cfg *config.AgentConfig, logger *zlog.Logger, deps *runtimeDeps) ([]lazeltool.Tool, *multiCloser, error) {
 	closer := &multiCloser{}
 	var out []lazeltool.Tool
 	for _, tf := range opts.Tools {
@@ -238,7 +242,7 @@ func buildToolsWithDeps(opts Options, cfg *config.AgentConfig, logger *zlog.Logg
 			logger.Info().Str("tool", tf.Name).Msg("tool disabled by config, skipping")
 			continue
 		}
-		tools, err := tf.Factory(deps)
+		tools, err := tf.Factory(deps.withNamespace(tf.Name))
 		if err != nil {
 			return nil, nil, fmt.Errorf("tool %q factory: %w", tf.Name, err)
 		}

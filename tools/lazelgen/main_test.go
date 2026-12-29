@@ -63,7 +63,7 @@ func SearchDocs(ctx context.Context, in SearchInput, cfg *Config) (SearchOutput,
 	got := string(out)
 	for _, want := range []string{
 		"package search",
-		`lazeltool.FuncWithConfig(deps, "search", "search_docs", "SearchDocs searches documents by a natural language query.\n\nIt returns matching documents from the configured search endpoint.", SearchDocs)`,
+		`lazeltool.FuncWithConfig(deps, "", "search_docs", "SearchDocs searches documents by a natural language query.\n\nIt returns matching documents from the configured search endpoint.", SearchDocs)`,
 		"func LazelTools(deps lazeltool.Deps)",
 	} {
 		if !strings.Contains(got, want) {

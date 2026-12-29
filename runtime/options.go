@@ -7,9 +7,14 @@ package runtime
 import (
 	"context"
 
+	"github.com/mrdan4es/lazel-agents/runtime/config"
 	"github.com/mrdan4es/lazel-agents/runtime/lazelplugin"
 	"github.com/mrdan4es/lazel-agents/runtime/lazeltool"
 )
+
+// SectionDefaults is an embedded config_defaults YAML snippet for a tool or
+// plugin namespace.
+type SectionDefaults = config.SectionDefaults
 
 // ToolFactory builds a tool package's tools from the runtime dependencies.
 type ToolFactory struct {
@@ -51,6 +56,9 @@ type Options struct {
 
 	Tools   []ToolFactory
 	Plugins []PluginFactory
+
+	// Defaults contains embedded config_defaults snippets from tools/plugins.
+	Defaults []SectionDefaults
 }
 
 // PluginFactory builds a plugin from the runtime dependencies. Plugins run

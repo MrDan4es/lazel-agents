@@ -8,7 +8,7 @@ def _tool_rule_impl(ctx):
     go_info = ctx.attr.library[GoInfo]
     config_defaults = None
     if ctx.attr.config_defaults:
-        config_defaults = ctx.attr.config_defaults
+        config_defaults = ctx.file.config_defaults
 
     return [
         AgentToolInfo(
