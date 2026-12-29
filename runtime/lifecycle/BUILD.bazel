@@ -1,0 +1,20 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "lifecycle",
+    srcs = ["fx.go"],
+    importpath = "github.com/mrdan4es/lazel-agents/runtime/lifecycle",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//runtime/zlog",
+        "@org_uber_go_fx//:fx",
+        "@org_uber_go_fx//fxevent",
+    ],
+)
+
+go_test(
+    name = "lifecycle_test",
+    srcs = ["fx_test.go"],
+    embed = [":lifecycle"],
+    deps = ["@org_uber_go_fx//:fx"],
+)

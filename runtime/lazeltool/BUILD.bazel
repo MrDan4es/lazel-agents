@@ -1,0 +1,34 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "lazeltool",
+    srcs = [
+        "lazeltool.go",
+        "limits.go",
+    ],
+    importpath = "github.com/mrdan4es/lazel-agents/runtime/lazeltool",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//runtime/zlog",
+        "@org_golang_google_adk_v2//agent",
+        "@org_golang_google_adk_v2//model",
+        "@org_golang_google_adk_v2//tool",
+        "@org_golang_google_adk_v2//tool/functiontool",
+        "@org_golang_google_genai//:genai",
+    ],
+)
+
+go_test(
+    name = "lazeltool_test",
+    srcs = [
+        "lazeltool_test.go",
+        "limits_test.go",
+    ],
+    embed = [":lazeltool"],
+    deps = [
+        "@org_golang_google_adk_v2//agent",
+        "@org_golang_google_adk_v2//session",
+        "@org_golang_google_adk_v2//tool",
+        "@org_golang_google_adk_v2//tool/toolconfirmation",
+    ],
+)
