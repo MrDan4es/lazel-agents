@@ -1,0 +1,43 @@
+exports_files([
+    "go.mod",
+    "go.sum",
+])
+
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "runtime",
+    srcs = [
+        "app.go",
+        "deps.go",
+        "options.go",
+    ],
+    importpath = "github.com/mrdan4es/lazel-agents/runtime",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//runtime/agent",
+        "//runtime/config",
+        "//runtime/lazeltool",
+        "//runtime/lifecycle",
+        "//runtime/server",
+        "//runtime/zlog",
+        "@org_golang_google_adk_v2//tool",
+        "@org_uber_go_fx//:fx",
+    ],
+)
+
+alias(
+    name = "go_default_library",
+    actual = ":runtime",
+)
+
+go_test(
+    name = "runtime_test",
+    srcs = ["app_test.go"],
+    embed = [":runtime"],
+    deps = [
+        "//runtime/config",
+        "//runtime/lazeltool",
+        "//runtime/zlog",
+    ],
+)

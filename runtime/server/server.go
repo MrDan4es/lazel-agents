@@ -1,0 +1,201 @@
+// Package server implements the agent HTTP API: /v1/run, /v1/stream,
+// /healthz, /readyz and /metadata.
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"strings"
+	"time"
+
+	"go.uber.org/fx"
+
+	"github.com/mrdan4es/lazel-agents/runtime/config"
+	"github.com/mrdan4es/lazel-agents/runtime/zlog"
+)
+
+// RunRequest is the POST /v1/run and POST /v1/stream payload.
+type RunRequest struct {
+	Input     string `json:"input"`
+	SessionID string `json:"session_id,omitempty"`
+}
+
+// RunResponse is the POST /v1/run response.
+type RunResponse struct {
+	SessionID string `json:"session_id"`
+	Output    string `json:"output"`
+}
+
+// Runner executes one agent turn.
+type Runner interface {
+	// Run runs a full turn and returns the final output.
+	Run(ctx context.Context, input, sessionID string) (output, resolvedSessionID string, err error)
+	// RunStream runs a turn and calls onDelta for each streamed text delta.
+	RunStream(ctx context.Context, input, sessionID string, onDelta func(delta string)) (resolvedSessionID string, err error)
+}
+
+// Metadata is the /metadata response body.
+type Metadata struct {
+	SchemaVersion string `json:"schema_version"`
+	Name          string `json:"name"`
+	Description   string `json:"description"`
+	Model         string `json:"model"`
+}
+
+// NewHandler builds the HTTP handler for the agent API.
+func NewHandler(cfg *config.AgentConfig, runner Runner, meta Metadata) http.Handler {
+	mux := http.NewServeMux()
+
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	})
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
+	})
+	mux.HandleFunc("GET /metadata", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, meta)
+	})
+	mux.HandleFunc("POST /v1/run", func(w http.ResponseWriter, r *http.Request) {
+		req, ok := decodeRunRequest(w, r, cfg.HTTP.MaxBodyBytes)
+		if !ok {
+			return
+		}
+		ctx, cancel := requestContext(r.Context(), cfg.Limits.RequestTimeout)
+		defer cancel()
+
+		output, sessionID, err := runner.Run(ctx, req.Input, req.SessionID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, RunResponse{SessionID: sessionID, Output: output})
+	})
+	mux.HandleFunc("POST /v1/stream", func(w http.ResponseWriter, r *http.Request) {
+		req, ok := decodeRunRequest(w, r, cfg.HTTP.MaxBodyBytes)
+		if !ok {
+			return
+		}
+		flusher, ok := w.(http.Flusher)
+		if !ok {
+			writeError(w, http.StatusInternalServerError, "streaming unsupported")
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Connection", "keep-alive")
+		w.Header().Set("X-Accel-Buffering", "no")
+		w.WriteHeader(http.StatusOK)
+
+		emit := func(event string, payload any) {
+			b, err := json.Marshal(payload)
+			if err != nil {
+				return
+			}
+			_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, b)
+			flusher.Flush()
+		}
+
+		ctx, cancel := requestContext(r.Context(), cfg.Limits.RequestTimeout)
+		defer cancel()
+
+		var sessionID string
+		var runErr error
+		sessionID, runErr = runner.RunStream(ctx, req.Input, req.SessionID, func(delta string) {
+			emit("delta", map[string]string{"delta": delta, "session_id": sessionID})
+		})
+		if runErr != nil {
+			emit("error", map[string]string{"error": runErr.Error()})
+			return
+		}
+		emit("done", map[string]string{"session_id": sessionID})
+	})
+
+	return mux
+}
+
+// Server is the agent HTTP server.
+type Server struct {
+	httpServer *http.Server
+	cfg        config.HTTPConfig
+	log        *zlog.Logger
+}
+
+// New creates the HTTP server and registers Fx lifecycle hooks.
+func New(lc fx.Lifecycle, cfg *config.AgentConfig, log *zlog.Logger, runner Runner, meta Metadata) *Server {
+	s := &Server{
+		cfg: cfg.HTTP,
+		log: log,
+		httpServer: &http.Server{
+			Addr:              cfg.HTTP.ListenAddr,
+			Handler:           NewHandler(cfg, runner, meta),
+			ReadHeaderTimeout: cfg.HTTP.ReadHeaderTimeout,
+			ReadTimeout:       cfg.HTTP.ReadTimeout,
+			WriteTimeout:      cfg.HTTP.WriteTimeout,
+			IdleTimeout:       cfg.HTTP.IdleTimeout,
+		},
+	}
+
+	lc.Append(fx.Hook{
+		OnStart: func(context.Context) error {
+			lis, err := net.Listen("tcp", s.cfg.ListenAddr)
+			if err != nil {
+				return fmt.Errorf("listen %s: %w", s.cfg.ListenAddr, err)
+			}
+			log.Info().Str("addr", s.cfg.ListenAddr).Msg("http server starting")
+			go func() {
+				if err := s.httpServer.Serve(lis); err != nil && !errors.Is(err, http.ErrServerClosed) {
+					log.Err(err).Msg("http server stopped unexpectedly")
+				}
+			}()
+			return nil
+		},
+		OnStop: func(ctx context.Context) error {
+			timeout := cfg.Shutdown.Timeout
+			if timeout <= 0 {
+				timeout = 10 * time.Second
+			}
+			stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+			defer cancel()
+			return s.httpServer.Shutdown(stopCtx)
+		},
+	})
+
+	return s
+}
+
+func decodeRunRequest(w http.ResponseWriter, r *http.Request, maxBodyBytes int64) (RunRequest, bool) {
+	if maxBodyBytes > 0 {
+		r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+	}
+	var req RunRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body: "+err.Error())
+		return req, false
+	}
+	if strings.TrimSpace(req.Input) == "" {
+		writeError(w, http.StatusBadRequest, "input must not be empty")
+		return req, false
+	}
+	return req, true
+}
+
+func requestContext(parent context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+	if timeout > 0 {
+		return context.WithTimeout(parent, timeout)
+	}
+	return context.WithCancel(parent)
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg})
+}
