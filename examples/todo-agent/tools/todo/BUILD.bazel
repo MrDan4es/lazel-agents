@@ -1,9 +1,10 @@
+# gazelle:ignore
 load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 exports_files(["defaults.yml"])
 
 go_library(
-    name = "todo_lib",
+    name = "todo",
     srcs = ["tools.go"],
     importpath = "github.com/mrdan4es/lazel-agents/examples/todo-agent/tools/todo",
     visibility = ["//visibility:public"],
@@ -14,8 +15,5 @@ go_test(
     name = "todo_test",
     srcs = ["tools_test.go"],
     embed = ["//examples/todo-agent:todo"],
-    deps = [
-        "//runtime/lazeltool",
-        "//runtime/zlog",
-    ],
+    deps = ["//runtime/zlog"],
 )

@@ -2,15 +2,15 @@ load("//starlark:defs.bzl", "lazel_agent", "lazel_tool")
 
 lazel_tool(
     name = "todo",
-    library = "//examples/todo-agent/tools/todo:todo_lib",
     config_defaults = "//examples/todo-agent/tools/todo:defaults.yml",
+    library = "//examples/todo-agent/tools/todo",
     visibility = ["//examples/todo-agent:__subpackages__"],
 )
 
 lazel_agent(
     name = "todo_agent",
+    config_defaults = "config.yml",
     description = "Simple todo-list assistant (in-memory, no database)",
-    model = "openai/Qwen4-35B-A3B",
     instruction = """You are a helpful todo-list assistant. Keep answers short and in the user's language.
 
 Use the todo tools to manage the user's tasks:
@@ -21,6 +21,6 @@ Use the todo tools to manage the user's tasks:
 
 Never invent task IDs: always use the IDs returned by todo_list.
 """,
+    model = "openai/Qwen4-35B-A3B",
     tools = [":todo"],
-    config_defaults = "config.yml",
 )

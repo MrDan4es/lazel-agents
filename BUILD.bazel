@@ -1,4 +1,11 @@
+# gazelle:prefix github.com/mrdan4es/lazel-agents
+
+load("@gazelle//:def.bzl", "gazelle")
+
 exports_files(["defs.bzl"])
+
+# Use `bazel run //:gazelle` to update Bazel BUILD files from Go sources.
+gazelle(name = "gazelle")
 
 # `@lazel_agents//:defs.bzl` re-exports the helpers defined in //starlark.
 alias(

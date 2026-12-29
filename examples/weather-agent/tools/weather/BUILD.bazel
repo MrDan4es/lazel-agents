@@ -1,9 +1,10 @@
+# gazelle:ignore
 load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 exports_files(["defaults.yml"])
 
 go_library(
-    name = "weather_lib",
+    name = "weather",
     srcs = ["tools.go"],
     importpath = "github.com/mrdan4es/lazel-agents/examples/weather-agent/tools/weather",
     visibility = ["//visibility:public"],

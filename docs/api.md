@@ -35,7 +35,7 @@ Creates the targets:
 ```python
 lazel_tool(
     name = "todo",
-    library = "//examples/todo-agent/tools/todo:todo_lib",
+    library = "//examples/todo-agent/tools/todo",
     config_defaults = "//examples/todo-agent/tools/todo:defaults.yml",
 )
 ```

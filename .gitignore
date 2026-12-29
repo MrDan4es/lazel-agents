@@ -81,3 +81,6 @@ fabric.properties
 
 ### VSCode ###
 .vscode/
+
+# Local design notes / scratch files
+/.local/

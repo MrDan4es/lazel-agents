@@ -1,9 +1,9 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
 exports_files([
     "go.mod",
     "go.sum",
 ])
-
-load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 go_library(
     name = "runtime",
@@ -18,9 +18,9 @@ go_library(
         "//runtime/agent",
         "//runtime/agentapi",
         "//runtime/config",
-        "//runtime/lazeltool",
         "//runtime/lazelplugin",
         "//runtime/lazelservice",
+        "//runtime/lazeltool",
         "//runtime/lifecycle",
         "//runtime/server",
         "//runtime/zlog",
@@ -30,11 +30,6 @@ go_library(
     ],
 )
 
-alias(
-    name = "go_default_library",
-    actual = ":runtime",
-)
-
 go_test(
     name = "runtime_test",
     srcs = ["app_test.go"],
@@ -42,9 +37,10 @@ go_test(
     deps = [
         "//runtime/agentapi",
         "//runtime/config",
-        "//runtime/lazeltool",
         "//runtime/lazelplugin",
         "//runtime/lazelservice",
+        "//runtime/lazeltool",
         "//runtime/zlog",
+        "@org_golang_google_adk_v2//session",
     ],
 )
