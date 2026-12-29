@@ -2,6 +2,7 @@
 
 load("@rules_go//go:def.bzl", "go_binary", "go_library")
 load("//starlark/private:descriptor.bzl", "bootstrap_rule", "descriptor_rule")
+load("//starlark/private:image.bzl", "lazel_image")
 
 def _normalize_env_prefix(name, env_prefix):
     """Validates and normalizes an env prefix to UPPER_SNAKE_CASE.
@@ -108,5 +109,19 @@ def lazel_agent(
     go_binary(
         name = name,
         embed = [":" + name + "_bootstrap_lib"],
+        visibility = visibility,
+    )
+
+    # OCI image, tarball and secret-validated metadata: :<name>_image,
+    # :<name>_image_tarball, :<name>_image_load.
+    lazel_image(
+        name = name,
+        binary = ":" + name,
+        agent_name = name,
+        description = description,
+        model = model,
+        env_prefix = env_prefix,
+        config_defaults = config_defaults,
+        descriptor = ":" + name + "_descriptor",
         visibility = visibility,
     )

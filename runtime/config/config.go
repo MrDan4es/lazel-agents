@@ -176,6 +176,9 @@ func LoadWithOptions(defaults []byte, configFilename string, opts Options) (*Age
 
 	v := viper.New()
 	v.SetConfigType("yml")
+	// Secret fields are intentionally absent from embedded defaults; register
+	// them so AutomaticEnv can still populate them from LAZEL_MODEL_API_KEY.
+	v.SetDefault("model.api_key", "")
 	if configFilename != "" {
 		v.SetConfigFile(configFilename)
 	}

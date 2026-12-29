@@ -96,6 +96,19 @@ func TestEnvOverride(t *testing.T) {
 	}
 }
 
+func TestEnvOverrideSecretMissingFromDefaults(t *testing.T) {
+	defaults := strings.Replace(testDefaults, "  api_key: \"secret-default\"\n", "", 1)
+	t.Setenv("LAZEL_MODEL_API_KEY", "secret-env-missing")
+
+	loaded, err := Load([]byte(defaults), "")
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if loaded.Model.APIKey != "secret-env-missing" {
+		t.Fatalf("api key = %q, want secret-env-missing", loaded.Model.APIKey)
+	}
+}
+
 func TestConfigFileOverridesDefaults(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yml")

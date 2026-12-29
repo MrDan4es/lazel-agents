@@ -98,13 +98,13 @@ func (s *Service) Model() string { return s.model }
 // caller for subsequent turns in the same process.
 func (s *Service) Run(ctx context.Context, input, sessionID string) (string, string, error) {
 	var output string
-	_, err := s.RunStream(ctx, input, sessionID, func(delta string) {
+	resolvedSessionID, err := s.RunStream(ctx, input, sessionID, func(delta string) {
 		output += delta
 	})
 	if err != nil {
-		return "", sessionID, err
+		return "", resolvedSessionID, err
 	}
-	return output, sessionID, nil
+	return output, resolvedSessionID, nil
 }
 
 // RunStream executes one turn and calls onDelta for each streamed text delta

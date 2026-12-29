@@ -1,7 +1,7 @@
 # lazel-agents --- Design Document
 
 **Статус:** Draft\
-**Версия:** 0.7\
+**Версия:** 0.8\
 **Дата:** 2026-12-29\
 **Рабочее название:** lazel-agents (Bazel Lazy Agents)
 
@@ -1158,7 +1158,36 @@ API.
 
 ## 12. OCI image
 
+**Статус:** реализовано в MVP (`starlark/private/image.bzl`,
+`lazel_image()`).
+
 Использовать `rules_oci` (при необходимости --- тонкая обёртка над ним).
+
+Реализация MVP:
+
+-   базовый образ --- `gcr.io/distroless/static-debian12:nonroot`,
+    закреплён по digest multi-arch index
+    `sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab`
+    в `MODULE.bazel` через `oci.pull()`; для сборки закреплена
+    платформа `linux/amd64` (`@distroless_static_linux_amd64`);
+-   `lazel_image()` создаёт:
+    -   `:<name>_image` --- `oci_image` c `entrypoint = ["/agent"]`,
+        `user = "65532"` и OCI labels;
+    -   `:<name>_image_layer` --- `pkg_tar`-слой с бинарником агента в
+        `/agent` (mode `0555`, owner `0:0`);
+    -   `:<name>_image_labels` --- генерация labels с build-time
+        валидацией секретов;
+    -   `:<name>_image_load` --- `oci_load` и `:<name>_image_tarball`
+        --- filegroup с `output_group = "tarball"` для docker/podman;
+-   labels: `org.opencontainers.image.{title,description,version,base.name,base.digest}`
+    и `io.lazel.agents.{name,model,env_prefix}`; `version` закреплена
+    константой `0.1.0`, `revision`/`created` в MVP не задаются, чтобы
+    сохранить воспроизводимость; multi-arch --- вне MVP;
+-   build-time валидатор `//tools/validator` сканирует `config_defaults`
+    и descriptor на non-empty secret-like поля и высокоуверенные
+    паттерны токенов; при находке сборка образа падает, а значения
+    секретов не печатаются и не попадают в labels; runtime-секреты
+    по-прежнему передаются через env/файл конфигурации.
 
 Рекомендуемые свойства образа:
 
@@ -1534,6 +1563,19 @@ BUILD.bazel + prompt.md + Go tools (go_library)
 до работающего агента.
 
 ## 21. История изменений
+
+### 0.8 --- 2026-12-29
+
+-   Реализована глава 12 (OCI image): `oci.pull` для
+    `distroless/static-debian12:nonroot` (pinned by digest,
+    `linux/amd64`) и `use_repo` в `MODULE.bazel`.
+-   `lazel_agent()` создаёт `:<name>_image` (`oci_image`,
+    `entrypoint = ["/agent"]`, `user = "65532"`, OCI labels),
+    `:<name>_image_tarball`/`:<name>_image_load` и слой
+    `:<name>_image_layer` (`pkg_tar`, `/agent`).
+-   Добавлен build-time валидатор `tools/validator`: проверка
+    `config_defaults` и descriptor на секреты до генерации labels и
+    сборки образа; значения секретов не выводятся в ошибках.
 
 ### 0.7 --- 2026-12-29
 

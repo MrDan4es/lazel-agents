@@ -20,7 +20,7 @@ health-эндпоинтами и graceful shutdown.
 
 > Describe agents. Build agents. Ship agents.
 
-Полное описание — в `lazel-agents-design.md` (v0.7). Это источник истины по архитектуре и решениям;
+Полное описание — в `lazel-agents-design.md` (v0.8). Это источник истины по архитектуре и решениям;
 при расхождении с кодом — сначала сверяться с ним.
 
 ## Ключевые архитектурные решения (MVP)
@@ -34,10 +34,16 @@ health-эндпоинтами и graceful shutdown.
 - **Starlark API** минимальный и с префиксом `lazel_`: `lazel_agent()`, `lazel_tool()`.
   `protocol` и свободный `config = dict` в MVP не входят.
 - **Цели агента**: `:<agent>` — бинарник для `bazel run`; `:<agent>_image` — OCI-образ;
+  `:<agent>_image_tarball` / `:<agent>_image_load` — tarball и runnable-загрузчик образа;
   `:<agent>_descriptor` и `:<agent>_config` — декларативное описание и встроенная конфигурация.
   Промпт задаётся ровно одним из `instruction` (inline-текст в `BUILD.bazel`) или
   `instruction_src` (файл); макрос падает, если не задан ни один или заданы оба.
   `env_prefix` (опционально) задаёт префикс env-переменных агента (по умолчанию `LAZEL`).
+- **OCI image (глава 12 реализована)**: `rules_oci` `oci.pull` для
+  `gcr.io/distroless/static-debian12:nonroot` (pinned by digest, `linux/amd64`) в
+  `MODULE.bazel`; `starlark/private/image.bzl` создаёт `oci_image` с `entrypoint = ["/agent"]`,
+  `user = "65532"`, OCI labels и слоем `/agent` (`pkg_tar`). Build-time валидатор
+  `//tools/validator` проверяет `config_defaults` и descriptor на секреты до сборки образа.
 - **Build-time / runtime разделение**: в артефакты попадают только несекретные декларативные данные;
   секреты и параметры окружения передаются при запуске (`-c` флаг, env, файл конфигурации).
 - **Конфигурация** — собственный пакет `runtime/config` (viper + mapstructure + pflag),
@@ -91,7 +97,7 @@ lazel-agents/
 │   ├── telemetry/               # метрики и OTel hooks
 │   └── lifecycle/               # fx-интеграция, signals, graceful shutdown
 ├── tools/
-│   └── validator/               # опциональный build-time валидатор (позже)
+│   └── validator/               # build-time проверка секретов и генерация labels
 ├── examples/
 │   └── hello-agent/
 └── tests/
@@ -122,9 +128,11 @@ lazel-agents/
 
 ## Статус
 
-Проект в начале реализации (этап 0 — технический spike, см. раздел 17 дизайна). Сейчас создана
-только структура каталогов и этот файл. Перед началом работми по этапам проверяйте открытые вопросы
-в разделе 18 дизайна (importpath из `rules_go`, модель поставки runtime, формат model API,
+Реализованы Starlark-макросы (`lazel_agent`, `lazel_tool`), Go runtime (config, tools, ADK v2,
+HTTP/SSE, Fx lifecycle, zlog), примеры `examples/hello-agent` и `examples/todo-agent`, а также
+OCI image (глава 12 дизайна: `:<agent>_image`, tarball и secret validation). Следующие шаги —
+metrics/telemetry и расширение документации. Перед началом работ по этапам проверяйте открытые
+вопросы в разделе 18 дизайна (importpath из `rules_go`, модель поставки runtime, формат model API,
 сессии, base image, секреты из файлов, escape hatch, версионирование, build-time validation).
 
 ## Git

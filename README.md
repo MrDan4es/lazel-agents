@@ -102,14 +102,15 @@ func LazelTools(deps lazeltool.Deps) ([]lazeltool.Tool, error) {
   via `env_prefix`) → flags.
 - Structured logs (`zerolog`/`zlog`) without secrets, graceful shutdown on SIGTERM/SIGINT.
 - Model/tool call limits, timeouts, result size limits and tool error policy.
-- Ready-made targets: `:<agent>` (binary), `:<agent>_image`, `:<agent>_descriptor`,
-  `:<agent>_config`.
+- Ready-made targets: `:<agent>` (binary), `:<agent>_image`, `:<agent>_image_tarball`,
+  `:<agent>_image_load`, `:<agent>_descriptor`, `:<agent>_config`.
 
 ## Status
 
-The project is under active development (design v0.7). The Starlark rules, the Go runtime
-(config, tools, ADK integration, HTTP API, SSE streaming, Fx lifecycle) and examples
-(`examples/hello-agent`, `examples/todo-agent`) are implemented; the OCI image target and
+The project is under active development (design v0.8). The Starlark rules, the Go runtime
+(config, tools, ADK integration, HTTP API, SSE streaming, Fx lifecycle), examples
+(`examples/hello-agent`, `examples/todo-agent`) and the OCI image target (distroless/static
+pinned by digest, non-root user, tarball, build-time secret validation) are implemented;
 metrics/telemetry are next.
 
 See [`lazel-agents-design.md`](lazel-agents-design.md) for the full design and
@@ -119,7 +120,7 @@ See [`lazel-agents-design.md`](lazel-agents-design.md) for the full design and
 
 - Bazel + bzlmod
 - Go (version pinned by the toolchain)
-- `rules_go`, `rules_oci`
+- `rules_go`, `rules_oci`, `rules_pkg`
 - Google ADK v2 (`google.golang.org/adk/v2`)
 
 ## Repository layout
