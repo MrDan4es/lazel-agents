@@ -228,7 +228,7 @@ Tool metadata rules:
 
 The project is under active development (design v0.8). The Starlark rules, the Go runtime
 (config, tools, ADK integration, HTTP API, SSE streaming, Fx lifecycle), the AST-based tool
-generator (`//tools/lazelgen`, `//lazel:tool`), examples (`examples/hello-agent`,
+generator (`//tools/lazelgen`, `//lazel:tool`), examples (`examples/weather-agent`,
 `examples/todo-agent`) and the OCI image target (distroless/static pinned by digest, non-root user,
 tarball, build-time secret validation) are implemented; metrics/telemetry are next.
 
@@ -250,7 +250,7 @@ lazel-agents/
 ├── starlark/                 # public Starlark macros and internal rules
 ├── runtime/                  # Go runtime (lazeltool, config, agent, server, ...)
 ├── tools/                    # build-time generators/validators (lazelgen, validator)
-├── examples/                 # hello-agent (weather API), todo-agent
+├── examples/                 # weather-agent (weather API), todo-agent
 └── tests/                    # starlark, runtime, integration
 ```
 

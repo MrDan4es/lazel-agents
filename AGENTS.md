@@ -99,7 +99,7 @@ lazel-agents/
 ├── tools/
 │   └── validator/               # build-time проверка секретов и генерация labels
 ├── examples/
-│   └── hello-agent/
+│   └── weather-agent/
 └── tests/
     ├── starlark/
     ├── runtime/
@@ -129,7 +129,7 @@ lazel-agents/
 ## Статус
 
 Реализованы Starlark-макросы (`lazel_agent`, `lazel_tool`), Go runtime (config, tools, ADK v2,
-HTTP/SSE, Fx lifecycle, zlog), примеры `examples/hello-agent` и `examples/todo-agent`, а также
+HTTP/SSE, Fx lifecycle, zlog), примеры `examples/weather-agent` и `examples/todo-agent`, а также
 OCI image (глава 12 дизайна: `:<agent>_image`, tarball и secret validation). Следующие шаги —
 metrics/telemetry и расширение документации. Перед началом работ по этапам проверяйте открытые
 вопросы в разделе 18 дизайна (importpath из `rules_go`, модель поставки runtime, формат model API,

@@ -603,7 +603,7 @@ lazel-agents/
 ├── tools/
 │   └── validator/          # опциональный build-time валидатор (позже)
 ├── examples/
-│   └── hello-agent/
+│   └── weather-agent/
 └── tests/
     ├── starlark/
     ├── runtime/

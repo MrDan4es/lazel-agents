@@ -29,13 +29,13 @@ type Config struct {
 	Timeout      time.Duration `mapstructure:"timeout"`
 }
 
-// Input is the get_weather tool input.
-type Input struct {
+// WeatherInput is the get_weather tool input.
+type WeatherInput struct {
 	City string `json:"city" jsonschema:"city name, for example Berlin or New York"`
 }
 
-// Output is the get_weather tool result.
-type Output struct {
+// WeatherOutput is the get_weather tool result.
+type WeatherOutput struct {
 	City            string  `json:"city"`
 	Country         string  `json:"country,omitempty"`
 	TemperatureC    float64 `json:"temperature_c"`
@@ -52,10 +52,10 @@ type Output struct {
 // conditions from the forecast API.
 //
 //lazel:tool name=get_weather
-func GetWeather(ctx context.Context, in Input, cfg *Config) (Output, error) {
+func GetWeather(ctx context.Context, in WeatherInput, cfg *Config) (WeatherOutput, error) {
 	city := strings.TrimSpace(in.City)
 	if city == "" {
-		return Output{}, errors.New("city must not be empty")
+		return WeatherOutput{}, errors.New("city must not be empty")
 	}
 	if cfg == nil {
 		cfg = &Config{}
@@ -81,10 +81,10 @@ func GetWeather(ctx context.Context, in Input, cfg *Config) (Output, error) {
 	geoQuery.Set("language", "en")
 	geoQuery.Set("format", "json")
 	if err := getJSON(ctx, client, withQuery(geocodingURL, geoQuery), &geo); err != nil {
-		return Output{}, fmt.Errorf("geocode %q: %w", city, err)
+		return WeatherOutput{}, fmt.Errorf("geocode %q: %w", city, err)
 	}
 	if len(geo.Results) == 0 {
-		return Output{}, fmt.Errorf("city %q not found", city)
+		return WeatherOutput{}, fmt.Errorf("city %q not found", city)
 	}
 	location := geo.Results[0]
 
@@ -95,10 +95,10 @@ func GetWeather(ctx context.Context, in Input, cfg *Config) (Output, error) {
 	forecastQuery.Set("timezone", "auto")
 	var forecast forecastResponse
 	if err := getJSON(ctx, client, withQuery(forecastURL, forecastQuery), &forecast); err != nil {
-		return Output{}, fmt.Errorf("fetch weather for %q: %w", location.Name, err)
+		return WeatherOutput{}, fmt.Errorf("fetch weather for %q: %w", location.Name, err)
 	}
 
-	return Output{
+	return WeatherOutput{
 		City:            location.Name,
 		Country:         location.Country,
 		TemperatureC:    forecast.Current.Temperature,

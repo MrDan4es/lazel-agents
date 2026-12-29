@@ -2,13 +2,13 @@ load("//starlark:defs.bzl", "lazel_agent", "lazel_tool")
 
 lazel_tool(
     name = "weather",
-    library = "//examples/hello-agent/tools/weather:weather_lib",
-    config_defaults = "//examples/hello-agent/tools/weather:defaults.yml",
-    visibility = ["//examples/hello-agent:__subpackages__"],
+    library = "//examples/weather-agent/tools/weather:weather_lib",
+    config_defaults = "//examples/weather-agent/tools/weather:defaults.yml",
+    visibility = ["//examples/weather-agent:__subpackages__"],
 )
 
 lazel_agent(
-    name = "hello_agent",
+    name = "weather_agent",
     description = "Weather assistant example (Open-Meteo API, no API key required)",
     model = "openai/Qwen4-35B-A3B",
     instruction = """You are a helpful weather assistant. Answer concisely in the user's language.

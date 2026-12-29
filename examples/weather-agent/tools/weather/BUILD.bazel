@@ -5,14 +5,14 @@ exports_files(["defaults.yml"])
 go_library(
     name = "weather_lib",
     srcs = ["tools.go"],
-    importpath = "github.com/mrdan4es/lazel-agents/examples/hello-agent/tools/weather",
+    importpath = "github.com/mrdan4es/lazel-agents/examples/weather-agent/tools/weather",
     visibility = ["//visibility:public"],
 )
 
 go_test(
     name = "weather_test",
     srcs = ["tools_test.go"],
-    embed = ["//examples/hello-agent:weather"],
+    embed = ["//examples/weather-agent:weather"],
     deps = [
         "//runtime/lazeltool",
         "//runtime/zlog",
