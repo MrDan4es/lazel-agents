@@ -153,6 +153,10 @@ func buildTools(opts Options, cfg *config.AgentConfig, logger *zlog.Logger) ([]l
 				closer.add(c.Close)
 			}
 		}
+		if tf.Cleanup != nil {
+			cleanup := tf.Cleanup
+			closer.add(func() error { return cleanup(context.Background()) })
+		}
 		out = append(out, tools...)
 	}
 	if len(out) == 0 {

@@ -37,6 +37,16 @@ type parseResult struct {
 	lazelPos    token.Position
 }
 
+func quotedTypes(types []string) string {
+	var parts []string
+	// The cleanup loop must run in reverse creation order; LazelTools
+	// creates types in sorted order, so reverse the slice here.
+	for i := len(types) - 1; i >= 0; i-- {
+		parts = append(parts, strconv.Quote(types[i]))
+	}
+	return strings.Join(parts, ", ")
+}
+
 func lowerCamel(name string) string {
 	if name == "" {
 		return ""
@@ -365,9 +375,6 @@ func generate(fset *token.FileSet, files []*ast.File, namespace string) ([]byte,
 		namespace = ""
 	}
 
-	b.WriteString("\nimport \"github.com/mrdan4es/lazel-agents/runtime/lazeltool\"\n\n")
-	b.WriteString("func LazelTools(deps lazeltool.Deps) ([]lazeltool.Tool, error) {\n")
-
 	receiverTypes := map[string]bool{}
 	for _, tool := range res.tools {
 		if tool.receiverType != "" {
@@ -379,10 +386,22 @@ func generate(fset *token.FileSet, files []*ast.File, namespace string) ([]byte,
 		types = append(types, typ)
 	}
 	sort.Strings(types)
+
+	imports := "\nimport \"github.com/mrdan4es/lazel-agents/runtime/lazeltool\"\n\n"
+	if len(types) > 0 {
+		imports = "\nimport (\n\t\"context\"\n\t\"errors\"\n\n\t\"github.com/mrdan4es/lazel-agents/runtime/lazeltool\"\n)\n\n"
+	} else {
+		imports = "\nimport (\n\t\"context\"\n\n\t\"github.com/mrdan4es/lazel-agents/runtime/lazeltool\"\n)\n\n"
+	}
+	b.WriteString(imports)
+	if len(types) > 0 {
+		b.WriteString("var lazeltoolInstances = map[string]any{}\n\n")
+	}
+	b.WriteString("func LazelTools(deps lazeltool.Deps) ([]lazeltool.Tool, error) {\n")
 	instances := map[string]string{}
 	usedNames := map[string]bool{
-		"deps":     true,
-		"err":      true,
+		"deps":      true,
+		"err":       true,
 		"lazeltool": true,
 	}
 	for i := range res.tools {
@@ -404,6 +423,7 @@ func generate(fset *token.FileSet, files []*ast.File, namespace string) ([]byte,
 		instances[typ] = inst
 		fmt.Fprintf(&b, "\t%s, err := New%s(deps)\n", inst, typ)
 		b.WriteString("\tif err != nil {\n\t\treturn nil, err\n\t}\n")
+		fmt.Fprintf(&b, "\tlazeltoolInstances[%s] = %s\n", strconv.Quote(typ), inst)
 	}
 
 	var toolVars []string
@@ -426,6 +446,29 @@ func generate(fset *token.FileSet, files []*ast.File, namespace string) ([]byte,
 		b.WriteString("\tif err != nil {\n\t\treturn nil, err\n\t}\n")
 	}
 	b.WriteString("\treturn []lazeltool.Tool{" + strings.Join(toolVars, ", ") + "}, nil\n")
+	b.WriteString("}\n")
+
+	// LazelCleanup is always generated so the bootstrap can reference it
+	// uniformly; without stateful method tools it is a no-op.
+	b.WriteString("\n// LazelCleanup stops and closes tool instances created by LazelTools.\n")
+	b.WriteString("func LazelCleanup(ctx context.Context) error {\n")
+	if len(types) > 0 {
+		b.WriteString("\tvar errs []error\n")
+		b.WriteString("\tfor _, name := range []string{" + quotedTypes(types) + "} {\n")
+		b.WriteString("\t\tinst, ok := lazeltoolInstances[name]\n")
+		b.WriteString("\t\tif !ok {\n\t\t\tcontinue\n\t\t}\n")
+		b.WriteString("\t\tif h, ok := inst.(interface{ OnStop(context.Context) error }); ok {\n")
+		b.WriteString("\t\t\tif err := h.OnStop(ctx); err != nil {\n\t\t\t\terrs = append(errs, err)\n\t\t\t}\n")
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t\tif c, ok := inst.(interface{ Close() error }); ok {\n")
+		b.WriteString("\t\t\tif err := c.Close(); err != nil {\n\t\t\t\terrs = append(errs, err)\n\t\t\t}\n")
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t\tdelete(lazeltoolInstances, name)\n")
+		b.WriteString("\t}\n")
+		b.WriteString("\treturn errors.Join(errs...)\n")
+	} else {
+		b.WriteString("\treturn nil\n")
+	}
 	b.WriteString("}\n")
 
 	formatted, err := format.Source([]byte(b.String()))

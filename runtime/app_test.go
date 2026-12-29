@@ -61,6 +61,40 @@ func TestBuildToolsFactoryError(t *testing.T) {
 	}
 }
 
+func TestBuildToolsRegistersCleanup(t *testing.T) {
+	defaults := []byte("tools:\n  a:\n    enabled: true\n")
+	cfg, err := config.Load(defaults, "")
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	called := false
+	opts := Options{
+		Name: "test_agent",
+		Tools: []ToolFactory{
+			{
+				Name: "a",
+				Factory: func(lazeltool.Deps) ([]lazeltool.Tool, error) {
+					return nil, nil
+				},
+				Cleanup: func(context.Context) error {
+					called = true
+					return nil
+				},
+			},
+		},
+	}
+	_, closer, err := buildTools(opts, cfg, zlog.Nop())
+	if err != nil {
+		t.Fatalf("buildTools: %v", err)
+	}
+	if err := closer.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if !called {
+		t.Fatal("expected cleanup callback to be called on shutdown")
+	}
+}
+
 func TestToolLimitsResolve(t *testing.T) {
 	defaults := []byte(`
 tools:

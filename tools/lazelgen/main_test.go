@@ -176,18 +176,49 @@ func (t *Todo) Delete(ctx context.Context, in DeleteInput) (struct{}, error) { r
 		t.Fatalf("generate: %v", err)
 	}
 	got := string(out)
-	if count := strings.Count(got, "NewTodo(deps)"); count != 1 {
-		t.Fatalf("NewTodo called %d times, want exactly 1:\n%s", count, got)
+	lazelToolsIdx := strings.Index(got, "func LazelTools")
+	cleanupIdx := strings.Index(got, "func LazelCleanup")
+	if lazelToolsIdx < 0 || cleanupIdx < 0 {
+		t.Fatalf("expected LazelTools and LazelCleanup:\n%s", got)
+	}
+	if count := strings.Count(got[lazelToolsIdx:cleanupIdx], "NewTodo(deps)"); count != 1 {
+		t.Fatalf("NewTodo called %d times in LazelTools, want exactly 1:\n%s", count, got)
 	}
 	for _, want := range []string{
 		"todo, err := NewTodo(deps)",
 		"todo.Add)",
 		"todo.List)",
 		"todo.Delete)",
+		"func LazelCleanup(ctx context.Context) error",
+		`for _, name := range []string{"Todo"}`,
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("generated code missing %q:\n%s", want, got)
 		}
+	}
+}
+
+func TestGenerateAlwaysEmitsCleanup(t *testing.T) {
+	fset, files := parseSources(t, map[string]string{
+		"tools.go": `package demo
+
+import "context"
+
+type In struct{}
+type Out struct{}
+// Ping pings.
+//
+//lazel:tool
+func Ping(ctx context.Context, in In) (Out, error) { return Out{}, nil }
+`,
+	})
+	out, err := generate(fset, files, "demo")
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	got := string(out)
+	if !strings.Contains(got, "func LazelCleanup(ctx context.Context) error") {
+		t.Fatalf("LazelCleanup missing:\n%s", got)
 	}
 }
 

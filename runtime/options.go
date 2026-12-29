@@ -19,6 +19,11 @@ type ToolFactory struct {
 
 	// ConfigDefaults is the embedded YAML (from config_defaults); optional.
 	ConfigDefaults []byte
+
+	// Cleanup is an optional package-level cleanup hook called on shutdown
+	// for stateful tool instances created by Factory (e.g. generated
+	// LazelCleanup from //lazel:tool method tools).
+	Cleanup func(ctx context.Context) error
 }
 
 // Options is the declarative description of an agent passed by the

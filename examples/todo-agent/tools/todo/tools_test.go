@@ -19,6 +19,25 @@ func (fakeDeps) LoadConfig(_ string, out any) error {
 func (fakeDeps) Logger(context.Context) *zlog.Logger { return nil }
 func (fakeDeps) AgentName() string                   { return "todo_agent" }
 
+func TestLazelCleanupClosesInstance(t *testing.T) {
+	tools, err := LazelTools(fakeDeps{})
+	if err != nil {
+		t.Fatalf("LazelTools: %v", err)
+	}
+	if len(tools) != 4 {
+		t.Fatalf("tools len = %d, want 4", len(tools))
+	}
+	if _, ok := lazeltoolInstances["Todo"]; !ok {
+		t.Fatal("expected Todo instance to be tracked for cleanup")
+	}
+	if err := LazelCleanup(context.Background()); err != nil {
+		t.Fatalf("LazelCleanup: %v", err)
+	}
+	if _, ok := lazeltoolInstances["Todo"]; ok {
+		t.Fatal("Todo instance must be removed after cleanup")
+	}
+}
+
 func TestLazelToolsContract(t *testing.T) {
 	tools, err := LazelTools(fakeDeps{})
 	if err != nil {

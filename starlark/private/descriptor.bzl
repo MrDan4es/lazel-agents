@@ -65,7 +65,9 @@ def _bootstrap_impl(ctx):
         info = tool[AgentToolInfo]
         alias = "lazel_tool_" + info.name
         tool_imports.append("\t" + alias + " " + _go_str(info.importpath))
-        tool_factories.append("\t\t{Name: " + _go_str(info.name) + ", Factory: " + alias + ".LazelTools},")
+        tool_factories.append(
+            "\t\t{Name: " + _go_str(info.name) + ", Factory: " + alias + ".LazelTools, Cleanup: " + alias + ".LazelCleanup},",
+        )
 
     imports = "\n".join(tool_imports)
     factories = "\n".join(tool_factories)

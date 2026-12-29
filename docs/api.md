@@ -105,6 +105,11 @@ func LazelTools(deps lazeltool.Deps) ([]lazeltool.Tool, error) {
 }
 ```
 
+The generator also emits `LazelCleanup(ctx context.Context) error`, which the runtime registers
+on shutdown (Fx `OnStop`). If the receiver type implements `OnStop(context.Context) error`
+and/or `io.Closer`, those methods are invoked in reverse creation order on the same instance the
+tools use. Function-only packages get a no-op `LazelCleanup`.
+
 ### Validation
 
 The generator fails the build on:
