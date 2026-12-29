@@ -1,0 +1,18 @@
+load("//starlark:defs.bzl", "lazel_agent", "lazel_tool")
+
+lazel_tool(
+    name = "search",
+    library = "//examples/hello-agent/tools/search:search_lib",
+    config_defaults = "//examples/hello-agent/tools/search:defaults.yml",
+)
+
+lazel_agent(
+    name = "hello_agent",
+    description = "Hello agent example",
+    model = "openai/Qwen4-35B-A3B",
+    instruction = """You are a helpful assistant. Answer concisely in the user's language.
+Use the available tools when they help answer the question.
+""",
+    tools = [":search"],
+    config_defaults = "config.yml",
+)

@@ -1,0 +1,35 @@
+logger:
+  level: info
+  outputStyle: json
+
+http:
+  listen_addr: ":8080"
+  max_body_bytes: 1048576
+  read_header_timeout: 5s
+  read_timeout: 30s
+  write_timeout: 0s
+  idle_timeout: 60s
+
+metrics:
+  listen_addr: ":9090"
+
+model:
+  base_url: ""
+  name: ""
+  parameters: ""
+
+limits:
+  max_model_calls: 16
+  max_tool_calls: 32
+  request_timeout: 2m
+
+shutdown:
+  timeout: 10s
+
+tools:
+  defaults:
+    timeout: 10s
+    max_result_bytes: 65536
+  todo:
+    enabled: true
+    max_items: 100
