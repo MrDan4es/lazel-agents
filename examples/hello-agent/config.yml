@@ -30,6 +30,8 @@ tools:
   defaults:
     timeout: 10s
     max_result_bytes: 65536
-  search:
+  weather:
     enabled: true
-    endpoint: "http://localhost:8080"
+    geocoding_url: "https://geocoding-api.open-meteo.com/v1/search"
+    forecast_url: "https://api.open-meteo.com/v1/forecast"
+    timeout: 10s
