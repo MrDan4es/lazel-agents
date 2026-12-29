@@ -17,6 +17,46 @@ type Config struct {
 	MaxItems int `mapstructure:"max_items"`
 }
 
+// Add adds a new task to the user's todo list.
+//
+//lazel:tool name=todo_add
+func (t *Todo) Add(_ context.Context, in AddInput) (Task, error) {
+	title := strings.TrimSpace(in.Title)
+	if title == "" {
+		return Task{}, errors.New("title must not be empty")
+	}
+	return t.add(title)
+}
+
+// List lists all tasks in the user's todo list.
+//
+//lazel:tool name=todo_list
+func (t *Todo) List(_ context.Context, _ ListInput) (ListOutput, error) {
+	return ListOutput{Tasks: t.list()}, nil
+}
+
+// Done marks a task as done by its id.
+//
+//lazel:tool name=todo_done
+func (t *Todo) Done(_ context.Context, in DoneInput) (DoneOutput, error) {
+	task, err := t.done(strings.TrimSpace(in.ID))
+	if err != nil {
+		return DoneOutput{}, err
+	}
+	return DoneOutput{Task: task}, nil
+}
+
+// Delete deletes a task by its id.
+//
+//lazel:tool name=todo_delete
+func (t *Todo) Delete(_ context.Context, in DeleteInput) (DeleteOutput, error) {
+	id := strings.TrimSpace(in.ID)
+	if err := t.delete(id); err != nil {
+		return DeleteOutput{}, err
+	}
+	return DeleteOutput{Deleted: id}, nil
+}
+
 type Task struct {
 	ID    string `json:"id"`
 	Title string `json:"title"`
@@ -49,60 +89,16 @@ type DeleteOutput struct {
 	Deleted string `json:"deleted"`
 }
 
-type store struct {
+// Todo holds the in-memory todo list state shared by its tool methods.
+type Todo struct {
 	mu       sync.Mutex
 	nextID   int
 	maxItems int
 	tasks    []Task
 }
 
-func (s *store) add(title string) (Task, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if len(s.tasks) >= s.maxItems {
-		return Task{}, fmt.Errorf("todo list is full (max %d items)", s.maxItems)
-	}
-	s.nextID++
-	t := Task{ID: fmt.Sprintf("t%d", s.nextID), Title: title}
-	s.tasks = append(s.tasks, t)
-	return t, nil
-}
-
-func (s *store) list() []Task {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	out := make([]Task, len(s.tasks))
-	copy(out, s.tasks)
-	return out
-}
-
-func (s *store) done(id string) (Task, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for i := range s.tasks {
-		if s.tasks[i].ID == id {
-			s.tasks[i].Done = true
-			return s.tasks[i], nil
-		}
-	}
-	return Task{}, fmt.Errorf("task %q not found", id)
-}
-
-func (s *store) delete(id string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for i := range s.tasks {
-		if s.tasks[i].ID == id {
-			s.tasks = append(s.tasks[:i], s.tasks[i+1:]...)
-			return nil
-		}
-	}
-	return fmt.Errorf("task %q not found", id)
-}
-
-// LazelTools is the tool package contract: it is discovered by the
-// generated bootstrap and called with runtime dependencies.
-func LazelTools(deps lazeltool.Deps) ([]lazeltool.Tool, error) {
+// NewTodo loads the todo tool configuration and creates a todo list.
+func NewTodo(deps lazeltool.Deps) (*Todo, error) {
 	var cfg Config
 	if err := deps.LoadConfig("todo", &cfg); err != nil {
 		return nil, fmt.Errorf("load todo config: %w", err)
@@ -110,52 +106,49 @@ func LazelTools(deps lazeltool.Deps) ([]lazeltool.Tool, error) {
 	if cfg.MaxItems <= 0 {
 		cfg.MaxItems = 100
 	}
+	return &Todo{maxItems: cfg.MaxItems}, nil
+}
 
-	st := &store{maxItems: cfg.MaxItems}
-
-	addTool, err := lazeltool.Func("todo_add", "Add a new task to the user's todo list",
-		func(_ context.Context, in AddInput) (Task, error) {
-			title := strings.TrimSpace(in.Title)
-			if title == "" {
-				return Task{}, errors.New("title must not be empty")
-			}
-			return st.add(title)
-		})
-	if err != nil {
-		return nil, err
+func (t *Todo) add(title string) (Task, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if len(t.tasks) >= t.maxItems {
+		return Task{}, fmt.Errorf("todo list is full (max %d items)", t.maxItems)
 	}
+	t.nextID++
+	task := Task{ID: fmt.Sprintf("t%d", t.nextID), Title: title}
+	t.tasks = append(t.tasks, task)
+	return task, nil
+}
 
-	listTool, err := lazeltool.Func("todo_list", "List all tasks in the user's todo list",
-		func(_ context.Context, _ ListInput) (ListOutput, error) {
-			return ListOutput{Tasks: st.list()}, nil
-		})
-	if err != nil {
-		return nil, err
+func (t *Todo) list() []Task {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	out := make([]Task, len(t.tasks))
+	copy(out, t.tasks)
+	return out
+}
+
+func (t *Todo) done(id string) (Task, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for i := range t.tasks {
+		if t.tasks[i].ID == id {
+			t.tasks[i].Done = true
+			return t.tasks[i], nil
+		}
 	}
+	return Task{}, fmt.Errorf("task %q not found", id)
+}
 
-	doneTool, err := lazeltool.Func("todo_done", "Mark a task as done by its id",
-		func(_ context.Context, in DoneInput) (DoneOutput, error) {
-			t, err := st.done(strings.TrimSpace(in.ID))
-			if err != nil {
-				return DoneOutput{}, err
-			}
-			return DoneOutput{Task: t}, nil
-		})
-	if err != nil {
-		return nil, err
+func (t *Todo) delete(id string) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for i := range t.tasks {
+		if t.tasks[i].ID == id {
+			t.tasks = append(t.tasks[:i], t.tasks[i+1:]...)
+			return nil
+		}
 	}
-
-	deleteTool, err := lazeltool.Func("todo_delete", "Delete a task by its id",
-		func(_ context.Context, in DeleteInput) (DeleteOutput, error) {
-			id := strings.TrimSpace(in.ID)
-			if err := st.delete(id); err != nil {
-				return DeleteOutput{}, err
-			}
-			return DeleteOutput{Deleted: id}, nil
-		})
-	if err != nil {
-		return nil, err
-	}
-
-	return []lazeltool.Tool{addTool, listTool, doneTool, deleteTool}, nil
+	return fmt.Errorf("task %q not found", id)
 }

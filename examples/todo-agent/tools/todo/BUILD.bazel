@@ -13,7 +13,7 @@ go_library(
 go_test(
     name = "todo_test",
     srcs = ["tools_test.go"],
-    embed = [":todo_lib"],
+    embed = ["//examples/todo-agent:todo"],
     deps = [
         "//runtime/lazeltool",
         "//runtime/zlog",

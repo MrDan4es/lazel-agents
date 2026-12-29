@@ -4,6 +4,7 @@ lazel_tool(
     name = "todo",
     library = "//examples/todo-agent/tools/todo:todo_lib",
     config_defaults = "//examples/todo-agent/tools/todo:defaults.yml",
+    visibility = ["//examples/todo-agent:__subpackages__"],
 )
 
 lazel_agent(
