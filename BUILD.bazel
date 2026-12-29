@@ -1,0 +1,8 @@
+exports_files(["defs.bzl"])
+
+# Public API re-export: @lazel_agents//:defs.bzl
+alias(
+    name = "defs",
+    actual = "//starlark:defs.bzl",
+    visibility = ["//visibility:public"],
+)

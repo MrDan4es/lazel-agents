@@ -1,0 +1,30 @@
+module(
+    name = "lazel_agents",
+    version = "0.1.0",
+)
+
+bazel_dep(name = "gazelle", version = "0.55.0")
+bazel_dep(name = "platforms", version = "1.1.0")
+bazel_dep(name = "rules_go", version = "0.66.0")
+bazel_dep(name = "rules_oci", version = "2.3.5")
+
+# Go SDK is pinned to the toolchain used by the runtime.
+go_sdk = use_extension("@rules_go//go:extensions.bzl", "go_sdk")
+go_sdk.download(version = "1.27.5")
+
+# External Go dependencies are resolved from //runtime:go.mod.
+go_deps = use_extension("@gazelle//:extensions.bzl", "go_deps")
+go_deps.from_file(go_mod = "//runtime:go.mod")
+use_repo(
+    go_deps,
+    "com_github_mitchellh_mapstructure",
+    "com_github_rs_zerolog",
+    "com_github_spf13_pflag",
+    "com_github_spf13_viper",
+    "org_golang_google_adk_v2",
+    "org_golang_google_genai",
+    "org_uber_go_fx",
+)
+
+# rules_oci registers its toolchains transitively; nothing to call here yet.
+# Base images will be pulled here once the OCI image rule is implemented.
