@@ -1,4 +1,8 @@
 <p align="center">
+  <img src="docs/assets/mascot.png" alt="Lazel mascot" width="96">
+</p>
+
+<p align="center">
   <img src="docs/assets/logo.png" alt="lazel-agents — AI agents with Bazel" width="720">
 </p>
 
