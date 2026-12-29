@@ -1,0 +1,21 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "config",
+    srcs = ["config.go"],
+    importpath = "github.com/mrdan4es/lazel-agents/runtime/config",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//runtime/zlog",
+        "@com_github_mitchellh_mapstructure//:mapstructure",
+        "@com_github_spf13_pflag//:pflag",
+        "@com_github_spf13_viper//:viper",
+    ],
+)
+
+go_test(
+    name = "config_test",
+    srcs = ["config_test.go"],
+    embed = [":config"],
+    deps = ["//runtime/zlog"],
+)
