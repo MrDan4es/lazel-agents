@@ -77,7 +77,7 @@ lazel-agents/
 ├── MODULE.bazel                 # Bazel/bzlmod модуль
 ├── BUILD.bazel
 ├── README.md
-├── LICENSE
+├── LICENSE                      # MIT
 ├── docs/                        # design.md, getting-started.md, api.md
 ├── starlark/
 │   ├── defs.bzl                 # публичные re-export'ы

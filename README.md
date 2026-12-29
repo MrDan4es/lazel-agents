@@ -2,150 +2,164 @@
   <img src="docs/assets/logo.png" alt="lazel-agents — AI agents with Bazel" width="720">
 </p>
 
+<h1 align="center">lazel-agents</h1>
+
 <p align="center">
-  <b>Describe agents. Build agents. Ship agents.</b>
+  <b>Build AI agents like software.</b><br>
+  A Bazel-native build system for declarative AI agent development.
 </p>
 
 <p align="center">
-  <i>Bazel Lazy Agents</i> — a set of Bazel rules and a Go runtime for declarative definition, build and packaging of AI agents.
+  Define agents in Starlark. Implement tools in Go. Build reproducible binaries and deployable OCI images.<br>
+  Bazel-native. Go-powered. ADK-backed.
 </p>
 
 ---
 
-## What is it?
+## What is Lazel?
 
-`lazel-agents` is an **Agent Build System**, not yet another agent framework. You describe an agent in
-`BUILD.bazel`: name and description, model, system prompt, tool list and behavior settings.
-`lazel-agents` wires your Go code into Google ADK v2, generates the bootstrap code and default
-configuration, and builds the executable binary and the OCI image.
+Building an AI agent usually means writing the same infrastructure over and over: model setup,
+tool registration, configuration loading, HTTP API, streaming, logging, graceful shutdown and
+container packaging. That boilerplate has nothing to do with the agent's actual purpose.
 
-You do not have to write the agent infrastructure by hand every time: ADK initialization, HTTP API,
-streaming, configuration, logging, health checks, graceful shutdown and container packaging.
+**Lazel turns an agent into a normal Bazel target.** You describe the agent declaratively in
+`BUILD.bazel`, implement tools as ordinary typed Go functions or methods, and Lazel generates the
+bootstrap, tool registry and configuration — then builds a self-contained Go service and a
+distroless/static OCI image.
 
-- **Bazel** — build graph, reproducibility and artifacts.
-- **Starlark** — declarative description and composition.
-- **Go** — tool business logic and runtime.
-- **Google ADK v2** — the core agent construction and execution machinery.
+| Problem | Lazel solution |
+| --- | --- |
+| Agent infrastructure is rewritten for every project | Built-in runtime: HTTP/SSE, config, logging, lifecycle |
+| Tool registration is manual and error-prone | `//lazel:tool` directives generate the registry |
+| Agent config is scattered across code and env | Layered configuration: defaults → file → env → flags |
+| Packaging agents is ad-hoc | Repeatable `:agent` and `:agent_image` Bazel targets |
+| Builds depend on local tooling and mutable images | Bazel build graph, pinned toolchain and base image digest |
 
-## Example
+Lazel does not replace Google ADK. It makes ADK part of a reproducible build-and-deploy workflow.
+
+## Quick example
+
+An agent is described in one small file:
 
 ```python
+# BUILD.bazel
 load("@lazel_agents//:defs.bzl", "lazel_agent", "lazel_tool")
 
 lazel_tool(
     name = "search",
     library = "//agents/researcher/tools/search:search_lib",
-    config_defaults = "//agents/researcher/tools/search:defaults.yml",
 )
 
 lazel_agent(
     name = "researcher",
-    description = "Research assistant",
-    model = "openai/Qwen4-35B-A3B",
+    description = "AI research assistant",
+    model = "openai/<your-model>",
     instruction = "You are a research assistant.",
-    tools = [
-        ":search",
-    ],
-    config_defaults = "config.yml",
+    tools = [":search"],
 )
 ```
+
+The tool itself is ordinary Go code with a `//lazel:tool` directive:
+
+```go
+// Search searches the web for relevant information.
+//
+//lazel:tool
+func Search(
+    ctx context.Context,
+    in SearchInput,
+) (SearchOutput, error) {
+    return searchClient.Search(ctx, in.Query)
+}
+```
+
+Build, run and package it with Bazel:
 
 ```bash
 # Build the agent binary
 bazel build //agents/researcher:researcher
 
-# Run locally (env and flags work as usual for Go)
-bazel run //agents/researcher:researcher -- -c ./config.yml
+# Run locally
+bazel run //agents/researcher:researcher
 
-# Build the OCI image (distroless/static)
+# Build a deployable OCI image (distroless/static, linux/amd64, non-root)
 bazel build //agents/researcher:researcher_image
 ```
 
-## Tools
+Ready-to-run examples live in [`examples/todo-agent`](examples/todo-agent) (stateful in-memory tools)
+and [`examples/weather-agent`](examples/weather-agent) (real Open-Meteo API integration).
 
-A tool is an ordinary typed Go function (or a method, for stateful tools) in a user `go_library`.
-Mark it with the `//lazel:tool` directive — `lazel_tool()` scans the library AST at build time and
-generates the `LazelTools(deps lazeltool.Deps) ([]lazeltool.Tool, error)` registry in the same Go
-package. You do not write `LazelTools` by hand.
+## What you get
 
-### Function tool (stateless or config-based)
+From Go code to a deployable agent:
 
-```go
-// SearchDocs searches documents by a natural language query.
-//
-// It returns matching documents from the configured search endpoint.
-//
-//lazel:tool
-func SearchDocs(
-    ctx context.Context,
-    in SearchInput,
-    cfg *Config,
-) (SearchOutput, error) {
-    return client(cfg.Endpoint).Search(ctx, in.Query)
-}
+1. **Define** — describe agent behavior, model, tools and configuration in Starlark.
+2. **Implement** — write typed Go functions or methods for tools.
+3. **Generate** — Lazel generates bootstrap code, tool registry and configuration defaults.
+4. **Build** — Bazel builds a reproducible, self-contained Go executable.
+5. **Deploy** — produce an OCI image with a pinned base image, `/agent` entrypoint and non-root user.
+
+The result is a small HTTP service, not just a library:
+
+```bash
+# Start the agent (example with a local OpenAI-compatible LLM endpoint)
+LAZEL_MODEL_BASE_URL=http://127.0.0.1:18081/v1 \
+LAZEL_MODEL_NAME=openai/<your-model> \
+LAZEL_MODEL_API_KEY=... \
+bazel run //examples/todo-agent:todo_agent
 ```
 
-The generator produces approximately:
+```bash
+curl -sS http://127.0.0.1:8080/healthz
+# {"status":"ok"}
 
-```go
-// Code generated by lazelgen. DO NOT EDIT.
+curl -sS http://127.0.0.1:8080/metadata
+# {"schema_version":"v1","name":"todo_agent","description":"...","model":"..."}
 
-package search
-
-import "github.com/mrdan4es/lazel-agents/runtime/lazeltool"
-
-func LazelTools(deps lazeltool.Deps) ([]lazeltool.Tool, error) {
-    tool0, err := lazeltool.FuncWithConfig(
-        deps,
-        "search",      // lazeltool() target name / tools.<name> config namespace
-        "search_docs", // SearchDocs -> search_docs
-        "SearchDocs searches documents by a natural language query.\n\nIt returns matching documents from the configured search endpoint.",
-        SearchDocs,
-    )
-    if err != nil {
-        return nil, err
-    }
-    return []lazeltool.Tool{tool0}, nil
-}
+curl -sS -X POST http://127.0.0.1:8080/v1/run \
+  -H 'Content-Type: application/json' \
+  -d '{"input":"Add buy milk"}'
+# {"session_id":"s_...","output":"Task added: ..."}
 ```
 
-Without a `*Config` parameter the generated code uses `lazeltool.Func` instead:
+Streaming is available via `POST /v1/stream` (SSE `delta` / `done` / `error`).
 
-```go
-// Ping checks whether the service is reachable.
-//
-//lazel:tool
-func Ping(ctx context.Context, in PingInput) (PingOutput, error) {
-    return PingOutput{OK: true}, nil
-}
+## Why Lazel?
+
+| Capability | Plain Google ADK | Lazel |
+| --- | --- | --- |
+| Agent definition | Go code | Declarative Starlark |
+| Tool wiring | Manual Go registration | `lazel_tool()` Bazel targets |
+| Tool metadata | Manual | GoDoc + `//lazel:tool` AST generation |
+| Configuration | Your own convention | Layered config (`defaults → file → env → flags`) |
+| Build | Your own scripts | Bazel build graph |
+| OCI packaging | DIY Dockerfile | Built-in `:<agent>_image` target |
+| Reproducible builds | Configure separately | Bazel + pinned base image digest |
+
+## How it works
+
+```text
+BUILD.bazel (lazel_agent, lazel_tool)
+        │
+        ▼
+Starlark analysis + AST tool generation
+        │
+        ▼
+Go bootstrap + tool registry + embedded config
+        │
+        ▼
+Go runtime (HTTP/SSE, config, logging, Google ADK v2, Fx lifecycle)
+        │
+        ▼
+Bazel artifacts: binary, descriptor, config, OCI image
 ```
 
-### Method tool with constructor (stateful)
+## Tool development
 
-If tools need shared state/dependencies, put them on a struct and mark exported methods. The generator
-expects a constructor with the signature:
-
-```go
-func New<Type>(deps lazeltool.Deps) (*<Type>, error)
-```
-
-It creates one instance per receiver type (not per method) and reuses it for all marked methods:
+Tools are plain typed Go functions — or methods on a struct for stateful tool sets. Mark them with
+`//lazel:tool`; `lazel_tool()` scans the library at build time and generates `LazelTools`.
 
 ```go
-type Todo struct {
-    mu    sync.Mutex
-    tasks []Task
-}
-
-// NewTodo loads the tools.todo config and creates a todo list.
-func NewTodo(deps lazeltool.Deps) (*Todo, error) {
-    var cfg Config
-    if err := deps.LoadConfig("todo", &cfg); err != nil {
-        return nil, err
-    }
-    return &Todo{maxItems: cfg.MaxItems}, nil
-}
-
 // Add adds a new task to the user's todo list.
 //
 //lazel:tool name=todo_add
@@ -154,110 +168,89 @@ func (t *Todo) Add(ctx context.Context, in AddInput) (Task, error) {
 }
 ```
 
-Generated registry:
+The generator derives the tool name from the function (`SearchDocs` → `search_docs`), takes the
+description from GoDoc, and supports optional `*Config` parameters. For method tools it calls
+`New<Type>(deps lazeltool.Deps) (*<Type>, error)` once per receiver type and reuses that instance
+for all methods.
 
-```go
-func LazelTools(deps lazeltool.Deps) ([]lazeltool.Tool, error) {
-    todo, err := NewTodo(deps)
-    if err != nil {
-        return nil, err
-    }
-    tool0, err := lazeltool.Func("todo_add", "Add adds a new task to the user's todo list.", todo.Add)
-    if err != nil {
-        return nil, err
-    }
-    tool1, err := lazeltool.Func("todo_list", "List lists all tasks in the user's todo list.", todo.List)
-    if err != nil {
-        return nil, err
-    }
-    return []lazeltool.Tool{tool0, tool1}, nil
-}
-```
-
-The Bazel API stays the same for both variants:
-
-```python
-lazel_tool(
-    name = "search",
-    library = "//agents/researcher/tools/search:search_lib",
-    config_defaults = "//agents/researcher/tools/search:defaults.yml",
-)
-
-lazel_tool(
-    name = "todo",
-    library = "//agents/researcher/tools/todo:todo_lib",
-    config_defaults = "//agents/researcher/tools/todo:defaults.yml",
-)
-```
-
-Tool metadata rules:
-
-- **Name:** `SearchDocs` → `search_docs` (`GetID` → `get_id`, `HTTPServer` → `http_server`). Override with
-  `//lazel:tool name=search`.
-- **Description:** the GoDoc comment on the function/method, excluding directive lines. A non-empty
-  description is required for marked tools.
-- **Supported signatures:**
-  - `func(context.Context, In) (Out, error)`
-  - `func(context.Context, In, *Config) (Out, error)`
-  - methods with pointer receiver `func (t *Type) Method(...)` plus `NewType(deps lazeltool.Deps) (*Type, error)`
-- **Validation:** the generator fails on duplicate tool names, missing GoDoc, invalid signatures,
-  value-receiver methods, a missing constructor for method tools, or a conflict with a manual
-  `LazelTools` function.
-- **Manual fallback:** libraries without `//lazel:tool` directives may still export `LazelTools` manually.
-- One `lazel_tool()` target can register any number of functions/methods from the same Go package.
+Full rules — naming, signatures, constructors, validation and manual `LazelTools` fallback — are in
+[`docs/api.md`](docs/api.md).
 
 ## Features
 
-- Compact declarative Starlark API: `lazel_agent()`, `lazel_tool()`.
-- User tools are ordinary Go functions/methods marked with `//lazel:tool`; an AST generator builds
-  the `LazelTools` registry, with no direct dependency on the Google ADK API.
-- Stateful tool sets via methods + `New<Type>(deps lazeltool.Deps) (*<Type>, error)` constructors.
-- Automatic tools integration with ADK and JSON Schema generation from typed structs
-  (`functiontool`).
-- Self-contained Go binary and OCI image (minimal base image).
-- Standard HTTP API: `POST /v1/run`, `POST /v1/stream` (SSE `delta`/`done`/`error`), `GET /healthz`,
-  `GET /readyz`, `GET /metadata`.
-- Layered configuration: embedded defaults → file (`-c`) → env (`LAZEL_*`, prefix configurable
-  via `env_prefix`) → flags.
-- Structured logs (`zerolog`/`zlog`) without secrets, graceful shutdown on SIGTERM/SIGINT.
-- Model/tool call limits, timeouts, result size limits and tool error policy.
-- Ready-made targets: `:<agent>` (binary), `:<agent>_image`, `:<agent>_image_tarball`,
-  `:<agent>_image_load`, `:<agent>_descriptor`, `:<agent>_config`.
+- Declarative agent definitions with `lazel_agent()` and `lazel_tool()`.
+- AST-based tool registry generation from `//lazel:tool` directives (stateless functions and
+  stateful method sets with constructors).
+- Layered configuration: embedded defaults → file → env (`<PREFIX>_*`, prefix configurable via
+  `env_prefix`) → flags.
+- Generated bootstrap, descriptor and embedded configuration defaults.
+- HTTP API: `POST /v1/run`, `POST /v1/stream` (SSE), `GET /healthz`, `GET /readyz`,
+  `GET /metadata`.
+- Structured logging (`zerolog`) without secrets, graceful shutdown on SIGTERM/SIGINT.
+- Model/tool call limits, tool timeouts, result size limits and panic recovery.
+- OCI image target: pinned `distroless/static` base, non-root `65532`, `/agent` entrypoint, tarball
+  target and build-time secret validation.
+- Reproducible Bazel builds with `rules_go`, `rules_oci` and `rules_pkg`.
 
-## Status
+## Getting started
 
-The project is under active development (design v0.8). The Starlark rules, the Go runtime
-(config, tools, ADK integration, HTTP API, SSE streaming, Fx lifecycle), the AST-based tool
-generator (`//tools/lazelgen`, `//lazel:tool`), examples (`examples/weather-agent`,
-`examples/todo-agent`) and the OCI image target (distroless/static pinned by digest, non-root user,
-tarball, build-time secret validation) are implemented; metrics/telemetry are next.
+Requirements:
 
-See [`lazel-agents-design.md`](lazel-agents-design.md) for the full design and
-[`AGENTS.md`](AGENTS.md) for the developer/AI-agent guide.
-
-## Requirements
-
-- Bazel + bzlmod
-- Go (version pinned by the toolchain)
+- Bazel 9 + bzlmod
+- Go toolchain (version pinned by the module)
 - `rules_go`, `rules_oci`, `rules_pkg`
-- Google ADK v2 (`google.golang.org/adk/v2`)
+- An OpenAI-compatible LLM endpoint (or the mock LLM in `tests/e2e/mock_llm.py` for local testing)
 
-## Repository layout
+1. Load model settings from your environment. The runtime reads `LAZEL_MODEL_*` variables:
 
-```text
-lazel-agents/
-├── docs/                     # design.md, getting-started.md, api.md, assets/
-├── starlark/                 # public Starlark macros and internal rules
-├── runtime/                  # Go runtime (lazeltool, config, agent, server, ...)
-├── tools/                    # build-time generators/validators (lazelgen, validator)
-├── examples/                 # weather-agent (weather API), todo-agent
-└── tests/                    # starlark, runtime, integration
-```
+   ```bash
+   set -a
+   source ./.env
+   set +a
+
+   export LAZEL_MODEL_API_KEY="$MODEL_API_KEY"
+   export LAZEL_MODEL_BASE_URL="$MODEL_BASE_URL"
+   export LAZEL_MODEL_NAME="$MODEL_NAME"
+   ```
+
+2. Run an example:
+
+   ```bash
+   bazel run //examples/todo-agent:todo_agent
+   ```
+
+3. Call it:
+
+   ```bash
+   curl -sS http://127.0.0.1:8080/healthz
+   curl -sS -X POST http://127.0.0.1:8080/v1/run \
+     -H 'Content-Type: application/json' \
+     -d '{"input":"Add buy milk"}'
+   ```
+
+4. Build the image:
+
+   ```bash
+   bazel build //examples/todo-agent:todo_agent_image
+   bazel build //examples/todo-agent:todo_agent_image_tarball
+   ```
+
+See [`docs/getting-started.md`](docs/getting-started.md) for configuration, the mock LLM and
+container usage.
+
+## Project status
+
+Early development (`v0.1.0`, design v0.8). The Starlark rules, Go runtime, AST tool generator,
+examples and OCI image target are implemented and covered by tests; metrics/telemetry and
+production hardening are still ahead. APIs may change before 1.0.
 
 ## Documentation
 
-- [Design document](lazel-agents-design.md) — architecture, API, plan and open questions.
+- [Getting started](docs/getting-started.md)
+- [Tools and API reference](docs/api.md)
+- [Design document](lazel-agents-design.md)
+- [AGENTS.md](AGENTS.md) — guide for developers and AI agents working on this repository
 
 ## License
 
-TBD.
+MIT — see [LICENSE](LICENSE).
