@@ -10,6 +10,15 @@ AgentToolInfo = provider(
     },
 )
 
+AgentPluginInfo = provider(
+    doc = "Declarative information about a lazel_plugin() target.",
+    fields = {
+        "name": "Plugin namespace (configuration prefix plugins.<name>).",
+        "importpath": "Go import path of the user go_library.",
+        "library": "Label of the user go_library.",
+    },
+)
+
 AgentInfo = provider(
     doc = "Declarative information about a lazeltool() target.",
     fields = {

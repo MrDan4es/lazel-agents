@@ -1,5 +1,5 @@
 // Package server implements the agent HTTP API: /v1/run, /v1/stream,
-// /healthz, /readyz and /metadata.
+// /healthz, /readyz and /metadata, plus plugin-provided routes.
 package server
 
 import (
@@ -15,38 +15,32 @@ import (
 
 	"go.uber.org/fx"
 
+	"github.com/mrdan4es/lazel-agents/runtime/agentapi"
 	"github.com/mrdan4es/lazel-agents/runtime/auth"
 	"github.com/mrdan4es/lazel-agents/runtime/config"
+	"github.com/mrdan4es/lazel-agents/runtime/lazelplugin"
 	"github.com/mrdan4es/lazel-agents/runtime/zlog"
 )
 
 // RunRequest is the POST /v1/run and POST /v1/stream payload.
 type RunRequest struct {
-	Input     string `json:"input"`
-	SessionID string `json:"session_id,omitempty"`
+	Input     string            `json:"input"`
+	SessionID string            `json:"session_id,omitempty"`
+	Metadata  map[string]string `json:"metadata,omitempty"`
 }
 
 // RunResponse is the POST /v1/run response.
 type RunResponse struct {
-	SessionID string `json:"session_id"`
-	Output    string `json:"output"`
+	SessionID string         `json:"session_id"`
+	Output    string         `json:"output"`
+	Artifacts map[string]any `json:"artifacts,omitempty"`
 }
 
 // Runner executes one agent turn.
-type Runner interface {
-	// Run runs a full turn and returns the final output.
-	Run(ctx context.Context, input, sessionID string) (output, resolvedSessionID string, err error)
-	// RunStream runs a turn and calls onDelta for each streamed text delta.
-	RunStream(ctx context.Context, input, sessionID string, onDelta func(delta string)) (resolvedSessionID string, err error)
-}
+type Runner = agentapi.Runner
 
 // Metadata is the /metadata response body.
-type Metadata struct {
-	SchemaVersion string `json:"schema_version"`
-	Name          string `json:"name"`
-	Description   string `json:"description"`
-	Model         string `json:"model"`
-}
+type Metadata = agentapi.Metadata
 
 // Options configures optional HTTP server dependencies.
 type Options struct {
@@ -54,6 +48,10 @@ type Options struct {
 	// cfg.Auth. When nil and cfg.Auth.Enabled is true, configured tokens are
 	// used (fail-closed if none are configured).
 	Authenticator auth.Authenticator
+
+	// Routes are additional plugin-provided HTTP routes mounted on the same
+	// server and covered by the same authentication middleware unless Public.
+	Routes []lazelplugin.Route
 }
 
 // NewHandler builds the HTTP handler for the agent API. Authentication is
@@ -69,6 +67,7 @@ func NewHandler(cfg *config.AgentConfig, runner Runner, meta Metadata, opts ...O
 
 func newHandler(cfg *config.AgentConfig, runner Runner, meta Metadata, opt Options, log *zlog.Logger) http.Handler {
 	mux := http.NewServeMux()
+	publicMux := newPublicRouteMux(opt.Routes)
 
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
@@ -87,12 +86,22 @@ func newHandler(cfg *config.AgentConfig, runner Runner, meta Metadata, opt Optio
 		ctx, cancel := requestContext(r.Context(), cfg.Limits.RequestTimeout)
 		defer cancel()
 
-		output, sessionID, err := runner.Run(ctx, req.Input, req.SessionID)
+		apiReq := agentapi.Request{
+			Input:     req.Input,
+			SessionID: req.SessionID,
+			Principal: principalForRequest(r),
+			Metadata:  req.Metadata,
+		}
+		result, err := runner.Run(ctx, apiReq)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		writeJSON(w, http.StatusOK, RunResponse{SessionID: sessionID, Output: output})
+		writeJSON(w, http.StatusOK, RunResponse{
+			SessionID: result.SessionID,
+			Output:    result.Output,
+			Artifacts: result.Artifacts,
+		})
 	})
 	mux.HandleFunc("POST /v1/stream", func(w http.ResponseWriter, r *http.Request) {
 		req, ok := decodeRunRequest(w, r, cfg.HTTP.MaxBodyBytes)
@@ -122,22 +131,105 @@ func newHandler(cfg *config.AgentConfig, runner Runner, meta Metadata, opt Optio
 		ctx, cancel := requestContext(r.Context(), cfg.Limits.RequestTimeout)
 		defer cancel()
 
-		var sessionID string
-		var runErr error
-		sessionID, runErr = runner.RunStream(ctx, req.Input, req.SessionID, func(delta string) {
-			emit("delta", map[string]string{"delta": delta, "session_id": sessionID})
+		apiReq := agentapi.Request{
+			Input:     req.Input,
+			SessionID: req.SessionID,
+			Principal: principalForRequest(r),
+			Metadata:  req.Metadata,
+		}
+		streamSessionID := req.SessionID
+		result, runErr := runner.RunStream(ctx, apiReq, func(delta string) {
+			emit("delta", map[string]string{"delta": delta, "session_id": streamSessionID})
 		})
 		if runErr != nil {
 			emit("error", map[string]string{"error": runErr.Error()})
 			return
 		}
-		emit("done", map[string]string{"session_id": sessionID})
+		donePayload := map[string]any{"session_id": result.SessionID}
+		if len(result.Artifacts) > 0 {
+			donePayload["artifacts"] = result.Artifacts
+		}
+		emit("done", donePayload)
 	})
 
+	for _, route := range opt.Routes {
+		registerPluginRoute(mux, route)
+	}
+
+	handler := http.Handler(mux)
 	if authenticator := selectAuthenticator(cfg, opt); authenticator != nil {
-		return authMiddleware(cfg, authenticator, log, mux)
+		handler = authMiddleware(cfg, authenticator, log, handler, func(r *http.Request) bool {
+			return matchesPublicRoute(publicMux, r)
+		})
+	} else {
+		handler = anonymousMiddleware(handler)
+	}
+	return handler
+}
+
+func registerPluginRoute(mux *http.ServeMux, route lazelplugin.Route) {
+	pattern := routePattern(route)
+	if pattern == "" {
+		panic("server: plugin route pattern must not be empty")
+	}
+	if route.Handler == nil {
+		panic("server: plugin route " + pattern + " has nil handler")
+	}
+	mux.Handle(pattern, route.Handler)
+}
+
+func routePattern(route lazelplugin.Route) string {
+	pattern := strings.TrimSpace(route.Pattern)
+	if pattern == "" {
+		return ""
+	}
+	method := strings.ToUpper(strings.TrimSpace(route.Method))
+	if method != "" && !strings.Contains(pattern, " ") {
+		return method + " " + pattern
+	}
+	return pattern
+}
+
+func newPublicRouteMux(routes []lazelplugin.Route) *http.ServeMux {
+	mux := http.NewServeMux()
+	for _, route := range routes {
+		if !route.Public {
+			continue
+		}
+		pattern := routePattern(route)
+		if pattern == "" {
+			continue
+		}
+		mux.HandleFunc(pattern, func(http.ResponseWriter, *http.Request) {})
 	}
 	return mux
+}
+
+func matchesPublicRoute(publicMux *http.ServeMux, r *http.Request) bool {
+	if publicMux == nil || r == nil {
+		return false
+	}
+	_, pattern := publicMux.Handler(r)
+	return pattern != ""
+}
+
+func principalForRequest(r *http.Request) auth.Principal {
+	if r != nil {
+		if p, ok := auth.PrincipalFromContext(r.Context()); ok {
+			return p
+		}
+	}
+	return auth.Principal{Subject: "anonymous", Source: auth.Anonymous, Anonymous: true}
+}
+
+func anonymousMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := auth.PrincipalFromContext(r.Context()); !ok {
+			p := auth.Principal{Subject: "anonymous", Source: auth.Anonymous, Anonymous: true}
+			r = r.WithContext(auth.WithPrincipal(r.Context(), p))
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func selectAuthenticator(cfg *config.AgentConfig, opt Options) auth.Authenticator {
@@ -179,9 +271,9 @@ func isPublicPath(cfg *config.AgentConfig, path string) bool {
 	return false
 }
 
-func authMiddleware(cfg *config.AgentConfig, authenticator auth.Authenticator, log *zlog.Logger, next http.Handler) http.Handler {
+func authMiddleware(cfg *config.AgentConfig, authenticator auth.Authenticator, log *zlog.Logger, next http.Handler, publicRoute func(*http.Request) bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if isPublicPath(cfg, r.URL.Path) {
+		if isPublicPath(cfg, r.URL.Path) || (publicRoute != nil && publicRoute(r)) {
 			p := auth.Principal{Subject: "anonymous", Source: auth.Anonymous, Anonymous: true}
 			next.ServeHTTP(w, r.WithContext(auth.WithPrincipal(r.Context(), p)))
 			return

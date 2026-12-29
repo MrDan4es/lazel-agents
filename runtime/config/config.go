@@ -111,6 +111,10 @@ type AgentConfig struct {
 	// namespaces and the "defaults" block.
 	Tools map[string]any `mapstructure:"tools"`
 
+	// Plugins holds all keys under the "plugins" section, including plugin
+	// namespaces and the "defaults" block.
+	Plugins map[string]any `mapstructure:"plugins"`
+
 	defaults  []byte
 	envPrefix string
 }
@@ -157,6 +161,25 @@ func (c *AgentConfig) ToolDefaults() ToolConfig {
 	return cfg
 }
 
+// Plugin returns the service-level config of a plugin namespace.
+func (c *AgentConfig) Plugin(name string) ToolConfig {
+	cfg := c.PluginDefaults()
+	cfg.Enabled = true
+	if raw, ok := c.Plugins[name].(map[string]any); ok {
+		_ = decode(raw, &cfg)
+	}
+	return cfg
+}
+
+// PluginDefaults returns the global plugins.defaults settings.
+func (c *AgentConfig) PluginDefaults() ToolConfig {
+	cfg := ToolConfig{Enabled: true}
+	if raw, ok := c.Plugins["defaults"].(map[string]any); ok {
+		_ = decode(raw, &cfg)
+	}
+	return cfg
+}
+
 // Options tunes configuration loading.
 type Options struct {
 	// EnvPrefix overrides the default "LAZEL" environment prefix.
@@ -198,6 +221,7 @@ func LoadWithOptions(defaults []byte, configFilename string, opts Options) (*Age
 	v.SetDefault("auth.reject_anonymous", true)
 	v.SetDefault("auth.audit_principal", true)
 	v.SetDefault("auth.public_paths", []string{"/healthz", "/readyz"})
+	v.SetDefault("plugins", map[string]any{})
 	if configFilename != "" {
 		v.SetConfigFile(configFilename)
 	}
@@ -271,13 +295,23 @@ func (c *AgentConfig) Validate() error {
 // LoadTool decodes the namespace tools.<name> into out. The namespace is
 // merged over global tools.defaults when present.
 func (c *AgentConfig) LoadTool(name string, out any) error {
+	return decodeNamespace(c.Tools, name, out)
+}
+
+// LoadPlugin decodes the namespace plugins.<name> into out. The namespace is
+// merged over global plugins.defaults when present.
+func (c *AgentConfig) LoadPlugin(name string, out any) error {
+	return decodeNamespace(c.Plugins, name, out)
+}
+
+func decodeNamespace(sections map[string]any, name string, out any) error {
 	merged := map[string]any{}
-	if d, ok := c.Tools["defaults"].(map[string]any); ok {
+	if d, ok := sections["defaults"].(map[string]any); ok {
 		for k, v := range d {
 			merged[k] = v
 		}
 	}
-	if t, ok := c.Tools[name].(map[string]any); ok {
+	if t, ok := sections[name].(map[string]any); ok {
 		for k, v := range t {
 			merged[k] = v
 		}

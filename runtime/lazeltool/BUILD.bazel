@@ -5,13 +5,16 @@ go_library(
     srcs = [
         "lazeltool.go",
         "limits.go",
+        "services.go",
     ],
     importpath = "github.com/mrdan4es/lazel-agents/runtime/lazeltool",
     visibility = ["//visibility:public"],
     deps = [
+        "//runtime/runcontext",
         "//runtime/zlog",
         "@org_golang_google_adk_v2//agent",
         "@org_golang_google_adk_v2//model",
+        "@org_golang_google_adk_v2//session",
         "@org_golang_google_adk_v2//tool",
         "@org_golang_google_adk_v2//tool/functiontool",
         "@org_golang_google_genai//:genai",

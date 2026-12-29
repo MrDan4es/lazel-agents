@@ -1,0 +1,9 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "agentapi",
+    srcs = ["agentapi.go"],
+    importpath = "github.com/mrdan4es/lazel-agents/runtime/agentapi",
+    visibility = ["//visibility:public"],
+    deps = ["//runtime/auth"],
+)

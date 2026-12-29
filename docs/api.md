@@ -142,11 +142,88 @@ func LazelTools(deps lazeltool.Deps) ([]lazeltool.Tool, error) {
 
 ## Runtime HTTP API
 
-- `POST /v1/run` — `{"input":"...","session_id":"..."}` → `{"session_id":"...","output":"..."}`
-- `POST /v1/stream` — same request, SSE events `delta`, `done`, `error`
+- `POST /v1/run` — `{"input":"...","session_id":"...","metadata":{"k":"v"}}` →
+  `{"session_id":"...","output":"...","artifacts":{...}}`
+- `POST /v1/stream` — same request, SSE events `delta`, `done` (may include `artifacts`), `error`
 - `GET /healthz` — liveness
 - `GET /readyz` — readiness
 - `GET /metadata` — agent name, description and model
+
+`metadata` is caller-supplied data. Trusted identity comes from authentication
+(`auth.Principal`); plugins calling the runner in-process construct `agentapi.Request`
+with their own trusted `Principal` and metadata.
+
+### Run context and artifacts in tools
+
+The runtime attaches a per-run context before invoking ADK/tools:
+
+```go
+rc, ok := lazeltool.RequestFromContext(ctx)
+if !ok {
+    return Out{}, errors.New("missing run context")
+}
+// rc.Principal, rc.SessionID, rc.RunID, rc.Metadata
+if err := lazeltool.AppendArtifact(ctx, "proposals", map[string]any{"id": "p1"}); err != nil {
+    return Out{}, err
+}
+```
+
+Artifacts are JSON-serializable values returned by `Runner.Run` (`agentapi.Result.Artifacts`)
+and included in `/v1/run` and the SSE `done` event.
+
+## Plugins: services, lifecycle and routes
+
+```python
+lazel_plugin(
+    name = "core",
+    library = "//plugins/core:core_lib",
+)
+
+lazel_agent(
+    name = "assistant",
+    model = "openai/<model>",
+    instruction = "...",
+    tools = [":tools"],
+    plugins = [":core"],
+)
+```
+
+A plugin `go_library` exports:
+
+```go
+func LazelPlugin(deps lazeltoolplugin.Deps) (lazeltoolplugin.Plugin, error)
+```
+
+Plugin config lives under `plugins.<name>.*` (`deps.LoadConfig("<name>", &cfg)`).
+Plugins are constructed before tool factories, so they can provide shared services:
+
+```go
+if err := lazeltool.Provide(deps, "db", pool); err != nil { ... }
+if err := lazeltool.Resolve[SomeService](toolDeps, "db"); err != nil { ... }
+if err := lazeltool.OnStart(deps, func(ctx context.Context) error { ... }); err != nil { ... }
+if err := lazeltool.OnStop(deps, func(ctx context.Context) error { ... }); err != nil { ... }
+if err := lazeltool.ProvideSession(deps, sessions); err != nil { ... }
+```
+
+Optional plugin interfaces: `OnStart(context.Context) error`,
+`OnStop(context.Context) error`, `Close() error`. Hooks run before the HTTP server starts
+and in reverse order after it stops.
+
+Routes are mounted on the same HTTP server and covered by the same auth middleware:
+
+```go
+type Plugin interface {
+    Name() string
+    Routes(runner agentapi.Runner) []lazelplugin.Route
+}
+```
+
+`Route{Method, Pattern, Handler, Public}` uses Go 1.22+ ServeMux patterns; `Public: true`
+bypasses auth and receives an anonymous principal.
+
+A plugin may provide a custom ADK `session.Service` via `lazeltool.ProvideSession`; if none
+is provided, the runtime uses in-memory sessions. Agent runs for the same session ID are
+serialized, and plugins can reset a session via `agentapi.SessionManager`.
 
 ## Authentication
 

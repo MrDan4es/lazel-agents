@@ -1,0 +1,12 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "lazelplugin",
+    srcs = ["lazelplugin.go"],
+    importpath = "github.com/mrdan4es/lazel-agents/runtime/lazelplugin",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//runtime/agentapi",
+        "//runtime/lazeltool",
+    ],
+)

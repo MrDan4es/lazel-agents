@@ -150,5 +150,3 @@ func (t *adkToolset) Tools(_ agent.ReadonlyContext) ([]tool.Tool, error) {
 	}
 	return out, nil
 }
-
-

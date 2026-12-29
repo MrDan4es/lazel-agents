@@ -1,6 +1,7 @@
 exports_files([
     "defs.bzl",
     "agent.bzl",
+    "plugin.bzl",
     "tool.bzl",
 ])
 

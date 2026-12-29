@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"strings"
+	"sync"
 
 	adkagent "google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/agent/llmagent"
@@ -16,22 +17,39 @@ import (
 	"google.golang.org/adk/v2/tool"
 	"google.golang.org/genai"
 
+	"github.com/mrdan4es/lazel-agents/runtime/agentapi"
 	"github.com/mrdan4es/lazel-agents/runtime/config"
 	"github.com/mrdan4es/lazel-agents/runtime/lazeltool"
+	"github.com/mrdan4es/lazel-agents/runtime/runcontext"
 	"github.com/mrdan4es/lazel-agents/runtime/zlog"
 )
 
-// Service runs one agent turn using ADK runner and in-memory sessions.
+const adkUserID = "user"
+
+// Service runs agent turns using ADK runner and sessions.
 type Service struct {
+	appName  string
 	runner   *adkrun.Runner
 	sessions session.Service
 	model    string
 	limits   config.LimitsConfig
 	log      *zlog.Logger
+	locks    sync.Map // sessionID -> *sessionLock
+}
+
+type sessionLock struct {
+	ch chan struct{}
+}
+
+func newSessionLock() *sessionLock {
+	ch := make(chan struct{}, 1)
+	ch <- struct{}{}
+	return &sessionLock{ch: ch}
 }
 
 // New builds an ADK LLM agent with the given model name, instruction and
-// tools and wraps it in a runner with an in-memory session service.
+// tools and wraps it in a runner. If sessions is nil, an in-memory session
+// service is used.
 func New(
 	ctx context.Context,
 	agentName string,
@@ -41,6 +59,7 @@ func New(
 	modelCfg config.ModelConfig,
 	limits config.LimitsConfig,
 	tools []tool.Tool,
+	sessions session.Service,
 	log *zlog.Logger,
 ) (*Service, error) {
 	name := strings.TrimSpace(modelName)
@@ -76,7 +95,9 @@ func New(
 		return nil, fmt.Errorf("create ADK agent: %w", err)
 	}
 
-	sessions := session.InMemoryService()
+	if sessions == nil {
+		sessions = session.InMemoryService()
+	}
 	runner, err := adkrun.New(adkrun.Config{
 		AppName:           agentName,
 		Agent:             root,
@@ -87,46 +108,62 @@ func New(
 		return nil, fmt.Errorf("create ADK runner: %w", err)
 	}
 
-	return &Service{runner: runner, sessions: sessions, model: name, limits: limits, log: log}, nil
+	return &Service{
+		appName:  agentName,
+		runner:   runner,
+		sessions: sessions,
+		model:    name,
+		limits:   limits,
+		log:      log,
+	}, nil
 }
 
 // Model returns the resolved model name.
 func (s *Service) Model() string { return s.model }
 
-// Run executes one turn and returns the final text. An empty sessionID
-// creates a new ephemeral in-memory session; the returned id is used by the
-// caller for subsequent turns in the same process.
-func (s *Service) Run(ctx context.Context, input, sessionID string) (string, string, error) {
-	var output string
-	resolvedSessionID, err := s.RunStream(ctx, input, sessionID, func(delta string) {
-		output += delta
-	})
-	if err != nil {
-		return "", resolvedSessionID, err
-	}
-	return output, resolvedSessionID, nil
+// Run executes one turn and returns the final output and run artifacts.
+func (s *Service) Run(ctx context.Context, req agentapi.Request) (agentapi.Result, error) {
+	return s.execute(ctx, req, false, nil)
 }
 
-// RunStream executes one turn and calls onDelta for each streamed text delta
-// (accumulated text is passed as delta). It returns the final session ID.
-func (s *Service) RunStream(ctx context.Context, input, sessionID string, onDelta func(delta string)) (string, error) {
-	if strings.TrimSpace(sessionID) == "" {
-		sessionID = newSessionID()
+// RunStream executes one turn and calls onDelta for each streamed text delta.
+func (s *Service) RunStream(ctx context.Context, req agentapi.Request, onDelta func(delta string)) (agentapi.Result, error) {
+	return s.execute(ctx, req, true, onDelta)
+}
+
+func (s *Service) execute(ctx context.Context, req agentapi.Request, stream bool, onDelta func(string)) (agentapi.Result, error) {
+	sessionID := strings.TrimSpace(req.SessionID)
+	if sessionID == "" {
+		sessionID = newID("s")
 	}
+	unlock, err := s.acquireSession(ctx, sessionID)
+	if err != nil {
+		return agentapi.Result{SessionID: sessionID}, err
+	}
+	defer unlock()
+
+	runID := newID("r")
+	rc := runcontext.New(runID, sessionID, req.Principal, req.Metadata)
+	ctx = runcontext.With(ctx, rc)
 	if s.limits.MaxToolCalls > 0 {
 		ctx = lazeltool.WithToolCallBudget(ctx, s.limits.MaxToolCalls)
 	}
 
-	msg := genai.NewContentFromText(input, genai.RoleUser)
-	runCfg := adkagent.RunConfig{StreamingMode: adkagent.StreamingModeSSE}
+	msg := genai.NewContentFromText(req.Input, genai.RoleUser)
+	runCfg := adkagent.RunConfig{StreamingMode: adkagent.StreamingModeNone}
+	if stream {
+		runCfg.StreamingMode = adkagent.StreamingModeSSE
+	}
 	if s.limits.MaxModelCalls > 0 {
 		runCfg.MaxLLMCalls = s.limits.MaxModelCalls
 	}
 
-	var accumulated string
-	for ev, err := range s.runner.Run(ctx, "user", sessionID, msg, runCfg) {
+	var partialAccumulated string
+	var finalText string
+	emittedPartialForResponse := false
+	for ev, err := range s.runner.Run(ctx, adkUserID, sessionID, msg, runCfg) {
 		if err != nil {
-			return sessionID, err
+			return agentapi.Result{SessionID: sessionID, Artifacts: rc.Artifacts()}, err
 		}
 		if ev == nil {
 			continue
@@ -136,12 +173,13 @@ func (s *Service) RunStream(ctx context.Context, input, sessionID string, onDelt
 			// newly added suffix as a delta.
 			if text := contentText(ev); text != "" {
 				delta := text
-				if strings.HasPrefix(text, accumulated) {
-					delta = text[len(accumulated):]
+				if strings.HasPrefix(text, partialAccumulated) {
+					delta = text[len(partialAccumulated):]
 				}
-				accumulated = text
+				partialAccumulated = text
 				if delta != "" && onDelta != nil {
 					onDelta(delta)
+					emittedPartialForResponse = true
 				}
 			}
 			continue
@@ -149,25 +187,64 @@ func (s *Service) RunStream(ctx context.Context, input, sessionID string, onDelt
 		if hasFunctionCall(ev) {
 			// Intermediate tool-call event; reset accumulated text so it does
 			// not leak into the final answer.
-			accumulated = ""
+			partialAccumulated = ""
+			emittedPartialForResponse = false
 			continue
 		}
 		if ev.IsFinalResponse() {
 			text := strings.TrimSpace(contentText(ev))
-			if text != "" && onDelta != nil && strings.TrimSpace(accumulated) != text {
-				// Non-streaming model: no partial events were emitted; emit
-				// the final text (or remainder) as a delta.
-				if strings.TrimSpace(accumulated) == "" {
+			if text != "" {
+				finalText = text
+				if onDelta != nil && !emittedPartialForResponse {
 					onDelta(text)
-				} else if strings.HasPrefix(text, accumulated) {
-					if rest := strings.TrimSpace(text[len(accumulated):]); rest != "" {
+				} else if onDelta != nil && partialAccumulated != "" && strings.HasPrefix(text, partialAccumulated) {
+					if rest := strings.TrimSpace(text[len(partialAccumulated):]); rest != "" {
 						onDelta(rest)
 					}
 				}
 			}
 		}
 	}
-	return sessionID, nil
+
+	output := finalText
+	if output == "" {
+		output = strings.TrimSpace(partialAccumulated)
+	}
+	return agentapi.Result{
+		Output:    output,
+		SessionID: sessionID,
+		Artifacts: rc.Artifacts(),
+	}, nil
+}
+
+// ResetSession deletes an ADK session. It is safe to call from a plugin after
+// a transport-level /reset command.
+func (s *Service) ResetSession(ctx context.Context, sessionID string) error {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return nil
+	}
+	unlock, err := s.acquireSession(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return s.sessions.Delete(ctx, &session.DeleteRequest{
+		AppName:   s.appName,
+		UserID:    adkUserID,
+		SessionID: sessionID,
+	})
+}
+
+func (s *Service) acquireSession(ctx context.Context, key string) (func(), error) {
+	v, _ := s.locks.LoadOrStore(key, newSessionLock())
+	l := v.(*sessionLock)
+	select {
+	case <-l.ch:
+		return func() { l.ch <- struct{}{} }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 func hasFunctionCall(ev *session.Event) bool {
@@ -195,10 +272,8 @@ func contentText(ev *session.Event) string {
 	return b.String()
 }
 
-func newSessionID() string {
+func newID(prefix string) string {
 	var b [12]byte
 	_, _ = rand.Read(b[:])
-	return "s_" + hex.EncodeToString(b[:])
+	return prefix + "_" + hex.EncodeToString(b[:])
 }
-
-

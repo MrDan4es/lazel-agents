@@ -229,3 +229,35 @@ func TestLogRedactsSecrets(t *testing.T) {
 		t.Fatalf("config log missing: %s", buf.String())
 	}
 }
+
+func TestPluginsConfigLoadAndEnv(t *testing.T) {
+	t.Setenv("LAZEL_PLUGINS_CORE_ENDPOINT", "http://env-plugin")
+	defaults := []byte(`
+plugins:
+  defaults:
+    timeout: 5s
+  core:
+    enabled: true
+    endpoint: http://local
+`)
+	cfg, err := Load(defaults, "")
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if !cfg.Plugin("core").Enabled {
+		t.Fatal("plugin core must be enabled")
+	}
+	var out struct {
+		Endpoint string        `mapstructure:"endpoint"`
+		Timeout  time.Duration `mapstructure:"timeout"`
+	}
+	if err := cfg.LoadPlugin("core", &out); err != nil {
+		t.Fatalf("LoadPlugin: %v", err)
+	}
+	if out.Endpoint != "http://env-plugin" || out.Timeout != 5*time.Second {
+		t.Fatalf("plugin config = %+v", out)
+	}
+	if cfg.Plugin("missing").Enabled == false {
+		t.Fatal("unknown plugin should default to enabled")
+	}
+}

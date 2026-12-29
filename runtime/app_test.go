@@ -6,7 +6,11 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/adk/v2/session"
+
+	"github.com/mrdan4es/lazel-agents/runtime/agentapi"
 	"github.com/mrdan4es/lazel-agents/runtime/config"
+	"github.com/mrdan4es/lazel-agents/runtime/lazelplugin"
 	"github.com/mrdan4es/lazel-agents/runtime/lazeltool"
 	"github.com/mrdan4es/lazel-agents/runtime/zlog"
 )
@@ -136,7 +140,7 @@ func TestToolDepsLoadConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
-	deps := &toolDeps{agentName: "a", cfg: cfg}
+	deps := newRuntimeDeps(newRuntimeState(agentapi.Metadata{}), cfg, "a", "tools")
 	var out struct {
 		Endpoint string `mapstructure:"endpoint"`
 	}
@@ -150,4 +154,143 @@ func TestToolDepsLoadConfig(t *testing.T) {
 		t.Fatalf("agent name = %q", deps.AgentName())
 	}
 	_ = context.Background()
+}
+
+type testPlugin struct {
+	name    string
+	onStart func(context.Context) error
+	onStop  func(context.Context) error
+}
+
+func (p *testPlugin) Name() string                               { return p.name }
+func (p *testPlugin) Routes(agentapi.Runner) []lazelplugin.Route { return nil }
+func (p *testPlugin) OnStart(ctx context.Context) error {
+	if p.onStart != nil {
+		return p.onStart(ctx)
+	}
+	return nil
+}
+func (p *testPlugin) OnStop(ctx context.Context) error {
+	if p.onStop != nil {
+		return p.onStop(ctx)
+	}
+	return nil
+}
+
+func TestPluginsProvideSharedServicesAndLifecycle(t *testing.T) {
+	defaults := []byte("plugins:\n  core:\n    enabled: true\n    endpoint: http://x\n")
+	cfg, err := config.Load(defaults, "")
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	state := newRuntimeState(agentapi.Metadata{Name: "a"})
+	var events []string
+	var pluginCfg struct {
+		Endpoint string `mapstructure:"endpoint"`
+	}
+	opts := Options{
+		Name: "a",
+		Plugins: []PluginFactory{{
+			Name: "core",
+			Factory: func(deps lazelplugin.Deps) (lazelplugin.Plugin, error) {
+				if err := deps.LoadConfig("core", &pluginCfg); err != nil {
+					return nil, err
+				}
+				if err := lazeltool.Provide(deps, "core.store", "shared"); err != nil {
+					return nil, err
+				}
+				if err := lazeltool.OnStart(deps, func(context.Context) error {
+					events = append(events, "deps-start")
+					return nil
+				}); err != nil {
+					return nil, err
+				}
+				if err := lazeltool.OnStop(deps, func(context.Context) error {
+					events = append(events, "deps-stop")
+					return nil
+				}); err != nil {
+					return nil, err
+				}
+				return &testPlugin{
+					name: "core",
+					onStart: func(context.Context) error {
+						events = append(events, "plugin-start")
+						return nil
+					},
+					onStop: func(context.Context) error {
+						events = append(events, "plugin-stop")
+						return nil
+					},
+				}, nil
+			},
+		}},
+	}
+
+	pluginDeps := newRuntimeDeps(state, cfg, opts.Name, "plugins")
+	plugins, err := buildPlugins(opts, cfg, zlog.Nop(), pluginDeps)
+	if err != nil {
+		t.Fatalf("buildPlugins: %v", err)
+	}
+	if len(plugins) != 1 || pluginCfg.Endpoint != "http://x" {
+		t.Fatalf("plugins=%v cfg=%+v", plugins, pluginCfg)
+	}
+
+	toolDeps := newRuntimeDeps(state, cfg, opts.Name, "tools")
+	got, err := lazeltool.Resolve[string](toolDeps, "core.store")
+	if err != nil || got != "shared" {
+		t.Fatalf("Resolve = %q, %v", got, err)
+	}
+	if err := lazeltool.Provide(toolDeps, "core.store", "duplicate"); err == nil {
+		t.Fatal("expected duplicate service error")
+	}
+
+	if err := state.start(context.Background()); err != nil {
+		t.Fatalf("state.start: %v", err)
+	}
+	if err := state.stop(context.Background()); err != nil {
+		t.Fatalf("state.stop: %v", err)
+	}
+	if len(events) != 2 || events[0] != "deps-start" || events[1] != "deps-stop" {
+		t.Fatalf("lifecycle events = %v", events)
+	}
+}
+
+func TestBuildPluginsDisabledAndErrors(t *testing.T) {
+	cfg, err := config.Load([]byte("plugins:\n  disabled:\n    enabled: false\n  broken:\n    enabled: true\n"), "")
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	opts := Options{
+		Name: "a",
+		Plugins: []PluginFactory{
+			{Name: "disabled", Factory: func(lazelplugin.Deps) (lazelplugin.Plugin, error) {
+				t.Error("disabled plugin must not be called")
+				return nil, nil
+			}},
+			{Name: "broken", Factory: func(lazelplugin.Deps) (lazelplugin.Plugin, error) {
+				return nil, errors.New("boom")
+			}},
+		},
+	}
+	state := newRuntimeState(agentapi.Metadata{})
+	deps := newRuntimeDeps(state, cfg, opts.Name, "plugins")
+	if _, err := buildPlugins(opts, cfg, zlog.Nop(), deps); err == nil {
+		t.Fatal("expected factory error")
+	}
+}
+
+func TestPluginCanProvideSessionService(t *testing.T) {
+	cfg, err := config.Load([]byte("plugins:\n  store:\n    enabled: true\n"), "")
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	state := newRuntimeState(agentapi.Metadata{})
+	pluginDeps := newRuntimeDeps(state, cfg, "a", "plugins")
+	if err := lazeltool.ProvideSession(pluginDeps, session.InMemoryService()); err != nil {
+		t.Fatalf("ProvideSession: %v", err)
+	}
+	toolDeps := newRuntimeDeps(state, cfg, "a", "tools")
+	if _, err := lazeltool.ResolveSession(toolDeps); err != nil {
+		t.Fatalf("ResolveSession: %v", err)
+	}
 }

@@ -16,11 +16,14 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//runtime/agent",
+        "//runtime/agentapi",
         "//runtime/config",
         "//runtime/lazeltool",
+        "//runtime/lazelplugin",
         "//runtime/lifecycle",
         "//runtime/server",
         "//runtime/zlog",
+        "@org_golang_google_adk_v2//session",
         "@org_golang_google_adk_v2//tool",
         "@org_uber_go_fx//:fx",
     ],
@@ -36,8 +39,10 @@ go_test(
     srcs = ["app_test.go"],
     embed = [":runtime"],
     deps = [
+        "//runtime/agentapi",
         "//runtime/config",
         "//runtime/lazeltool",
+        "//runtime/lazelplugin",
         "//runtime/zlog",
     ],
 )

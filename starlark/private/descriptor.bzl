@@ -1,6 +1,6 @@
 """Internal rules for generating agent descriptor and bootstrap files."""
 
-load(":providers.bzl", "AgentToolInfo")
+load(":providers.bzl", "AgentPluginInfo", "AgentToolInfo")
 
 SCHEMA_VERSION = "v1"
 
@@ -22,6 +22,14 @@ def _descriptor_impl(ctx):
             "importpath": info.importpath,
             "label": str(info.library.label),
         })
+    plugins = []
+    for plugin in ctx.attr.plugins:
+        info = plugin[AgentPluginInfo]
+        plugins.append({
+            "name": info.name,
+            "importpath": info.importpath,
+            "label": str(info.library.label),
+        })
 
     instruction = {
         "instruction": ctx.attr.instruction,
@@ -37,6 +45,7 @@ def _descriptor_impl(ctx):
         "instruction_src": instruction["instruction_src"],
         "env_prefix": ctx.attr.env_prefix,
         "tools": tools,
+        "plugins": plugins,
     }
     ctx.actions.write(
         output = ctx.outputs.descriptor,
@@ -54,6 +63,7 @@ descriptor_rule = rule(
         "instruction_src": attr.label(allow_single_file = True),
         "env_prefix": attr.string(),
         "tools": attr.label_list(providers = [AgentToolInfo]),
+        "plugins": attr.label_list(providers = [AgentPluginInfo]),
     },
     outputs = {"descriptor": "%{name}.json"},
 )
@@ -68,9 +78,19 @@ def _bootstrap_impl(ctx):
         tool_factories.append(
             "\t\t{Name: " + _go_str(info.name) + ", Factory: " + alias + ".LazelTools, Cleanup: " + alias + ".LazelCleanup},",
         )
+    plugin_imports = []
+    plugin_factories = []
+    for plugin in ctx.attr.plugins:
+        info = plugin[AgentPluginInfo]
+        alias = "lazel_plugin_" + info.name
+        plugin_imports.append("\t" + alias + " " + _go_str(info.importpath))
+        plugin_factories.append(
+            "\t\t{Name: " + _go_str(info.name) + ", Factory: " + alias + ".LazelPlugin},",
+        )
 
-    imports = "\n".join(tool_imports)
+    imports = "\n".join(tool_imports + plugin_imports)
     factories = "\n".join(tool_factories)
+    plugin_factories_block = "\n".join(plugin_factories)
 
     # Pack all assets (instruction file when provided, config_defaults) into a
     # single //go:embed. When there are no embedded files at all, skip embed.
@@ -112,6 +132,9 @@ func main() {
 \t\tTools: []runtime.ToolFactory{
 """ + factories + """
 \t\t},
+\t\tPlugins: []runtime.PluginFactory{
+""" + plugin_factories_block + """
+\t\t},
 \t})
 }
 """
@@ -129,6 +152,7 @@ bootstrap_rule = rule(
         "env_prefix": attr.string(),
         "config_defaults": attr.label(allow_single_file = [".yml", ".yaml"]),
         "tools": attr.label_list(providers = [AgentToolInfo]),
+        "plugins": attr.label_list(providers = [AgentPluginInfo]),
     },
     outputs = {"bootstrap": "%{name}.go"},
 )

@@ -2,16 +2,20 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
 	"strings"
 
 	"go.uber.org/fx"
+	"google.golang.org/adk/v2/session"
 	"google.golang.org/adk/v2/tool"
 
 	"github.com/mrdan4es/lazel-agents/runtime/agent"
+	"github.com/mrdan4es/lazel-agents/runtime/agentapi"
 	"github.com/mrdan4es/lazel-agents/runtime/config"
+	"github.com/mrdan4es/lazel-agents/runtime/lazelplugin"
 	"github.com/mrdan4es/lazel-agents/runtime/lazeltool"
 	"github.com/mrdan4es/lazel-agents/runtime/lifecycle"
 	"github.com/mrdan4es/lazel-agents/runtime/server"
@@ -27,7 +31,7 @@ func init() {
 }
 
 // runApp wires the Fx application for an agent and blocks until shutdown.
-func runApp(_ context.Context, opts Options) error {
+func runApp(ctx context.Context, opts Options) error {
 	// Read embedded config defaults (config.yml) when present.
 	var defaults []byte
 	if opts.Assets != nil {
@@ -53,50 +57,108 @@ func runApp(_ context.Context, opts Options) error {
 	}
 
 	logger := zlog.New(opts.Name, mustLevel(loaded.Logger.Level), loaded.Logger.OutputStyle, os.Stdout)
-	ctx := zlog.WithContext(context.Background(), logger)
-	config.Log(ctx, loaded)
-
-	toolList, closer, err := buildTools(opts, loaded, logger)
-	if err != nil {
-		return err
-	}
+	logCtx := zlog.WithContext(ctx, logger)
+	config.Log(logCtx, loaded)
 
 	modelName := loaded.Model.Name
 	if modelName == "" {
 		modelName = opts.Model
 	}
+	meta := agentapi.Metadata{
+		SchemaVersion: "v1",
+		Name:          opts.Name,
+		Description:   opts.Description,
+		Model:         modelName,
+	}
 
+	state := newRuntimeState(meta)
+	pluginDeps := newRuntimeDeps(state, loaded, opts.Name, "plugins")
+	plugins, err := buildPlugins(opts, loaded, logger, pluginDeps)
+	if err != nil {
+		return err
+	}
+
+	toolDeps := newRuntimeDeps(state, loaded, opts.Name, "tools")
+	toolList, closer, err := buildToolsWithDeps(opts, loaded, logger, toolDeps)
+	if err != nil {
+		return err
+	}
+
+	var sessions session.Service
+	if svc, resolveErr := lazeltool.ResolveSession(toolDeps); resolveErr == nil {
+		sessions = svc
+	}
+
+	adkTools := make([]tool.Tool, 0, len(toolList))
+	for _, tl := range toolList {
+		adkTools = append(adkTools, lazeltool.Limit(tl.ADK(), toolLimits(loaded, tl, opts.Tools)))
+	}
+	svc, err := agent.New(ctx, opts.Name, opts.Description, instruction, modelName, loaded.Model, loaded.Limits, adkTools, sessions, logger)
+	if err != nil {
+		return err
+	}
+
+	var routes []lazelplugin.Route
+	for _, p := range plugins {
+		if p == nil {
+			continue
+		}
+		for _, route := range p.Routes(svc) {
+			routes = append(routes, route)
+		}
+	}
+
+	serverOpts := server.Options{Routes: routes}
 	appOpts := fx.Options(
-		fx.Supply(loaded, logger, server.Options{}),
+		fx.Supply(loaded, logger, serverOpts, meta),
 		fx.Provide(
-			func() server.Metadata {
-				return server.Metadata{
-					SchemaVersion: "v1",
-					Name:          opts.Name,
-					Description:   opts.Description,
-					Model:         modelName,
-				}
-			},
-			func(cfg *config.AgentConfig) []tool.Tool {
-				out := make([]tool.Tool, 0, len(toolList))
-				for _, tl := range toolList {
-					lim := toolLimits(cfg, tl, opts.Tools)
-					out = append(out, lazeltool.Limit(tl.ADK(), lim))
-				}
-				return out
-			},
-			func(cfg *config.AgentConfig, tools []tool.Tool, log *zlog.Logger) (*agent.Service, error) {
-				return agent.New(ctx, opts.Name, opts.Description, instruction, modelName, cfg.Model, cfg.Limits, tools, log)
-			},
-			func(svc *agent.Service) server.Runner { return svc },
+			func() agentapi.Runner { return svc },
 			server.New,
 		),
-		fx.Invoke(func(*server.Server) {}),
 		fx.Invoke(func(lc fx.Lifecycle) {
 			lc.Append(fx.Hook{
-				OnStop: func(context.Context) error { return closer.Close() },
+				OnStart: func(startCtx context.Context) error {
+					for _, p := range plugins {
+						if p == nil {
+							continue
+						}
+						if h, ok := p.(lazelplugin.StartHook); ok {
+							if err := h.OnStart(startCtx); err != nil {
+								return fmt.Errorf("plugin %s: start: %w", p.Name(), err)
+							}
+						}
+					}
+					return state.start(startCtx)
+				},
+				OnStop: func(stopCtx context.Context) error {
+					var errs []error
+					if err := state.stop(stopCtx); err != nil {
+						errs = append(errs, err)
+					}
+					for i := len(plugins) - 1; i >= 0; i-- {
+						p := plugins[i]
+						if p == nil {
+							continue
+						}
+						if h, ok := p.(lazelplugin.StopHook); ok {
+							if err := h.OnStop(stopCtx); err != nil {
+								errs = append(errs, fmt.Errorf("plugin %s: stop: %w", p.Name(), err))
+							}
+						}
+						if c, ok := p.(lazelplugin.Closer); ok {
+							if err := c.Close(); err != nil {
+								errs = append(errs, fmt.Errorf("plugin %s: close: %w", p.Name(), err))
+							}
+						}
+					}
+					if err := closer.Close(); err != nil {
+						errs = append(errs, err)
+					}
+					return errors.Join(errs...)
+				},
 			})
 		}),
+		fx.Invoke(func(*server.Server) {}),
 	)
 	return lifecycle.Run(logger, appOpts)
 }
@@ -133,10 +195,40 @@ func toolLimits(cfg *config.AgentConfig, tl lazeltool.Tool, factories []ToolFact
 	return lim
 }
 
-// buildTools calls every enabled tool factory and returns all tools. Tools
-// whose namespace is disabled (tools.<name>.enabled: false) are skipped.
+// buildPlugins calls every enabled plugin factory.
+func buildPlugins(opts Options, cfg *config.AgentConfig, logger *zlog.Logger, deps lazelplugin.Deps) ([]lazelplugin.Plugin, error) {
+	var out []lazelplugin.Plugin
+	for _, pf := range opts.Plugins {
+		if !cfg.Plugin(pf.Name).Enabled {
+			logger.Info().Str("plugin", pf.Name).Msg("plugin disabled by config, skipping")
+			continue
+		}
+		if pf.Factory == nil {
+			return nil, fmt.Errorf("plugin %q factory is nil", pf.Name)
+		}
+		p, err := pf.Factory(deps)
+		if err != nil {
+			return nil, fmt.Errorf("plugin %q factory: %w", pf.Name, err)
+		}
+		if p == nil {
+			return nil, fmt.Errorf("plugin %q factory returned nil", pf.Name)
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+// buildTools calls every enabled tool factory using a fresh runtime state.
+// Kept for tests and programmatic callers; runApp uses buildToolsWithDeps to
+// share state with plugins.
 func buildTools(opts Options, cfg *config.AgentConfig, logger *zlog.Logger) ([]lazeltool.Tool, *multiCloser, error) {
-	deps := &toolDeps{agentName: opts.Name, cfg: cfg}
+	deps := newRuntimeDeps(newRuntimeState(agentapi.Metadata{}), cfg, opts.Name, "tools")
+	return buildToolsWithDeps(opts, cfg, logger, deps)
+}
+
+// buildToolsWithDeps calls every enabled tool factory and returns all tools.
+// Tools whose namespace is disabled (tools.<name>.enabled: false) are skipped.
+func buildToolsWithDeps(opts Options, cfg *config.AgentConfig, logger *zlog.Logger, deps lazeltool.Deps) ([]lazeltool.Tool, *multiCloser, error) {
 	closer := &multiCloser{}
 	var out []lazeltool.Tool
 	for _, tf := range opts.Tools {

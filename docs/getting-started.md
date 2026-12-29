@@ -5,7 +5,7 @@
 Add the module to your `MODULE.bazel`:
 
 ```python
-bazel_dep(name = "lazel_agents", version = "0.1.0")
+bazel_dep(name = "lazel_agents", version = "0.2.0")
 git_override(
     module_name = "lazel_agents",
     remote = "https://github.com/MrDan4es/lazel-agents.git",
@@ -21,7 +21,7 @@ load("@lazel_agents//:defs.bzl", "lazel_agent", "lazel_tool")
 
 No additional Bazel repositories or toolchain setup is required. For Go-only consumers, the runtime
 is a separate Go module (`github.com/mrdan4es/lazel-agents/runtime`, `go.mod` lives in `runtime/`), so
-the corresponding Go tag is `runtime/v0.1.0`.
+the corresponding Go tag is `runtime/v0.2.0`.
 
 ## Requirements
 
@@ -82,7 +82,8 @@ curl -N -sS -X POST http://127.0.0.1:18080/v1/stream \
 ```
 
 Reuse the same `session_id` for a multi-turn conversation. `/v1/stream` emits `delta` events and a
-final `done` event with the session id.
+final `done` event with the session id (and `artifacts` when tools produced them). Plugins can add
+shared services, lifecycle hooks and extra HTTP routes; see [api.md](api.md).
 
 ## Weather example (real API)
 

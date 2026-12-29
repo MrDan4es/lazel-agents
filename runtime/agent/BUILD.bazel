@@ -1,4 +1,4 @@
-load("@rules_go//go:def.bzl", "go_library")
+load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 go_library(
     name = "agent",
@@ -6,8 +6,10 @@ go_library(
     importpath = "github.com/mrdan4es/lazel-agents/runtime/agent",
     visibility = ["//visibility:public"],
     deps = [
+        "//runtime/agentapi",
         "//runtime/config",
         "//runtime/lazeltool",
+        "//runtime/runcontext",
         "//runtime/zlog",
         "@org_golang_google_adk_v2//agent",
         "@org_golang_google_adk_v2//agent/llmagent",
@@ -16,5 +18,20 @@ go_library(
         "@org_golang_google_adk_v2//session",
         "@org_golang_google_adk_v2//tool",
         "@org_golang_google_genai//:genai",
+    ],
+)
+
+go_test(
+    name = "agent_test",
+    srcs = ["agent_test.go"],
+    embed = [":agent"],
+    deps = [
+        "//runtime/agentapi",
+        "//runtime/auth",
+        "//runtime/config",
+        "//runtime/lazeltool",
+        "//runtime/zlog",
+        "@org_golang_google_adk_v2//session",
+        "@org_golang_google_adk_v2//tool",
     ],
 )

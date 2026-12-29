@@ -4,10 +4,12 @@ load("@rules_oci//oci:defs.bzl", "oci_image", "oci_load")
 load("@rules_pkg//pkg:tar.bzl", "pkg_tar")
 
 # Keep in sync with the oci.pull() call in MODULE.bazel.
-BASE_IMAGE_REPO = "@distroless_static_linux_amd64"
+# Label() resolves the repository in this module's repo mapping, so consumers
+# do not need to import @distroless_static_linux_amd64 themselves.
+BASE_IMAGE_REPO = Label("@distroless_static_linux_amd64")
 BASE_IMAGE_NAME = "gcr.io/distroless/static-debian12:nonroot"
 BASE_IMAGE_DIGEST = "sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab"
-IMAGE_VERSION = "0.1.1"
+IMAGE_VERSION = "0.2.0"
 NON_ROOT_USER = "65532"
 
 def _single_line(value):

@@ -7,6 +7,7 @@ package runtime
 import (
 	"context"
 
+	"github.com/mrdan4es/lazel-agents/runtime/lazelplugin"
 	"github.com/mrdan4es/lazel-agents/runtime/lazeltool"
 )
 
@@ -48,7 +49,17 @@ type Options struct {
 	// used, config defaults). May be nil when nothing is embedded.
 	Assets FS
 
-	Tools []ToolFactory
+	Tools   []ToolFactory
+	Plugins []PluginFactory
+}
+
+// PluginFactory builds a plugin from the runtime dependencies. Plugins run
+// before tool factories and can provide shared services and HTTP routes.
+type PluginFactory struct {
+	// Name is the plugin namespace (matches lazel_plugin() name in BUILD.bazel);
+	// used for configuration lookup (plugins.<name>) and logging.
+	Name    string
+	Factory func(lazelplugin.Deps) (lazelplugin.Plugin, error)
 }
 
 // FS is a minimal embed.FS-like interface (provided by //go:embed in the
@@ -61,18 +72,26 @@ type FS interface {
 // generated at build time (:<agent>_descriptor) and embeds the same values
 // as Options.
 type Descriptor struct {
-	SchemaVersion string          `json:"schema_version"`
-	Name          string          `json:"name"`
-	Description   string          `json:"description"`
-	Model         string          `json:"model"`
-	Instruction   string          `json:"instruction"`
-	InstructionSrc string         `json:"instruction_src"`
-	EnvPrefix     string          `json:"env_prefix"`
-	Tools         []AgentToolInfo `json:"tools"`
+	SchemaVersion  string            `json:"schema_version"`
+	Name           string            `json:"name"`
+	Description    string            `json:"description"`
+	Model          string            `json:"model"`
+	Instruction    string            `json:"instruction"`
+	InstructionSrc string            `json:"instruction_src"`
+	EnvPrefix      string            `json:"env_prefix"`
+	Tools          []AgentToolInfo   `json:"tools"`
+	Plugins        []AgentPluginInfo `json:"plugins,omitempty"`
 }
 
 // AgentToolInfo is the declarative tool info inside Descriptor.
 type AgentToolInfo struct {
+	Name       string `json:"name"`
+	Importpath string `json:"importpath"`
+	Label      string `json:"label"`
+}
+
+// AgentPluginInfo is the declarative plugin info inside Descriptor.
+type AgentPluginInfo struct {
 	Name       string `json:"name"`
 	Importpath string `json:"importpath"`
 	Label      string `json:"label"`

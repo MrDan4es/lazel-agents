@@ -32,6 +32,7 @@ def lazel_agent(
         instruction = "",
         instruction_src = None,
         tools = None,
+        plugins = None,
         config_defaults = None,
         env_prefix = None,
         visibility = None):
@@ -46,6 +47,7 @@ def lazel_agent(
         instruction_src: Label of a system prompt file. Exactly one of
             instruction or instruction_src must be set.
         tools: List of lazeltool() targets.
+        plugins: List of lazel_plugin() targets.
         config_defaults: Optional YAML with non-secret runtime defaults.
         env_prefix: Optional environment variable prefix override, e.g.
             "todo_agent" -> "TODO_AGENT_*". Defaults to "LAZEL".
@@ -57,6 +59,7 @@ def lazel_agent(
     env_prefix = _normalize_env_prefix(name, env_prefix)
 
     tools = tools or []
+    plugins = plugins or []
     visibility = visibility or ["//visibility:public"]
 
     # Descriptor target: :<name>_descriptor
@@ -69,6 +72,7 @@ def lazel_agent(
         instruction_src = instruction_src,
         env_prefix = env_prefix,
         tools = tools,
+        plugins = plugins,
         visibility = visibility,
     )
 
@@ -82,6 +86,7 @@ def lazel_agent(
         instruction_src = instruction_src,
         env_prefix = env_prefix,
         tools = tools,
+        plugins = plugins,
         config_defaults = config_defaults,
         visibility = ["//visibility:private"],
     )
@@ -101,7 +106,7 @@ def lazel_agent(
         srcs = [":" + name + "_bootstrap_gen"],
         importpath = "github.com/mrdan4es/lazel-agents/bootstrap/" + name,
         visibility = ["//visibility:private"],
-        deps = ["@lazel_agents//runtime:runtime"] + tools,
+        deps = ["@lazel_agents//runtime:runtime"] + tools + plugins,
         embedsrcs = embedsrcs,
     )
 

@@ -32,6 +32,8 @@ distroless/static OCI image.
 | Agent infrastructure is rewritten for every project | Built-in runtime: HTTP/SSE, config, logging, lifecycle |
 | Tool registration is manual and error-prone | `//lazel:tool` directives generate the registry |
 | Agent config is scattered across code and env | Layered configuration: defaults → file → env → flags |
+| Agents need shared services, storage and custom transports | `lazel_plugin()` SPI: service registry, lifecycle hooks, routes, sessions |
+| Tools lack trusted request context and structured side effects | Per-run context (`RequestFromContext`) and run artifacts |
 | Packaging agents is ad-hoc | Repeatable `:agent` and `:agent_image` Bazel targets |
 | Builds depend on local tooling and mutable images | Bazel build graph, pinned toolchain and base image digest |
 
@@ -118,11 +120,13 @@ curl -sS http://127.0.0.1:8080/metadata
 
 curl -sS -X POST http://127.0.0.1:8080/v1/run \
   -H 'Content-Type: application/json' \
-  -d '{"input":"Add buy milk"}'
-# {"session_id":"s_...","output":"Task added: ..."}
+  -d '{"input":"Add buy milk","metadata":{"chat_id":"42"}}'
+# {"session_id":"s_...","output":"Task added: ...","artifacts":{...}}
 ```
 
-Streaming is available via `POST /v1/stream` (SSE `delta` / `done` / `error`).
+Streaming is available via `POST /v1/stream` (SSE `delta` / `done` / `error`); the `done` event
+also carries run artifacts when tools produced any. Authentication is pluggable via
+`auth.enabled`/Bearer tokens or a custom `auth.Authenticator`.
 
 ## Why Lazel?
 
@@ -139,16 +143,16 @@ Streaming is available via `POST /v1/stream` (SSE `delta` / `done` / `error`).
 ## How it works
 
 ```text
-BUILD.bazel (lazel_agent, lazel_tool)
+BUILD.bazel (lazel_agent, lazel_tool, lazel_plugin)
         │
         ▼
 Starlark analysis + AST tool generation
         │
         ▼
-Go bootstrap + tool registry + embedded config
+Go bootstrap + tool/plugin registries + embedded config
         │
         ▼
-Go runtime (HTTP/SSE, config, logging, Google ADK v2, Fx lifecycle)
+Go runtime (HTTP/SSE, plugins/routes, run context, config, logging, ADK v2, Fx lifecycle)
         │
         ▼
 Bazel artifacts: binary, descriptor, config, OCI image
@@ -177,6 +181,60 @@ for all methods. On shutdown the same instance is cleaned up: if it implements
 Full rules — naming, signatures, constructors, validation and manual `LazelTools` fallback — are in
 [`docs/api.md`](docs/api.md).
 
+## Plugins, services and run context
+
+Agents that need a database, shared domain services, custom HTTP transports or persistent sessions
+can add plugins. Plugins are constructed before tools, can provide shared services, register
+lifecycle hooks and mount extra HTTP routes:
+
+```python
+load("@lazel_agents//:defs.bzl", "lazel_agent", "lazel_plugin", "lazel_tool")
+
+lazel_plugin(
+    name = "core",
+    library = "//plugins/core:core_lib",
+)
+
+lazel_agent(
+    name = "assistant",
+    model = "openai/<your-model>",
+    instruction = "You are a helpful assistant.",
+    tools = [":search"],
+    plugins = [":core"],
+)
+```
+
+```go
+// Plugin entrypoint: config is read from plugins.core.*.
+func LazelPlugin(deps lazelplugin.Deps) (lazelplugin.Plugin, error) {
+    if err := lazeltool.Provide(deps, "db", pool); err != nil {
+        return nil, err
+    }
+    if err := lazeltool.OnStart(deps, func(ctx context.Context) error {
+        return pool.Ping(ctx)
+    }); err != nil {
+        return nil, err
+    }
+    return &Plugin{}, nil
+}
+
+// Inside a tool: read trusted per-run context and emit structured artifacts.
+func Search(ctx context.Context, in SearchInput) (SearchOutput, error) {
+    rc, ok := lazeltool.RequestFromContext(ctx)
+    if !ok {
+        return SearchOutput{}, errors.New("missing run context")
+    }
+    _ = lazeltool.AppendArtifact(ctx, "proposals", map[string]any{"id": "p1"})
+    // rc.Principal, rc.SessionID, rc.Metadata
+    return runSearch(ctx, rc.Principal, in.Query)
+}
+```
+
+Plugins can also expose routes via `Plugin.Routes(runner)` (`Route{Method, Pattern, Handler, Public}`),
+provide a custom ADK `session.Service` via `lazeltool.ProvideSession`, and implement optional
+`OnStart`/`OnStop`/`Close`. See [`docs/api.md`](docs/api.md) for the full plugin, service registry,
+run-context and artifact contracts.
+
 ## Features
 
 - Declarative agent definitions with `lazel_agent()` and `lazel_tool()`.
@@ -185,8 +243,14 @@ Full rules — naming, signatures, constructors, validation and manual `LazelToo
 - Layered configuration: embedded defaults → file → env (`<PREFIX>_*`, prefix configurable via
   `env_prefix`) → flags.
 - Generated bootstrap, descriptor and embedded configuration defaults.
+- Plugins (`lazel_plugin()`): shared service registry (`lazeltool.Provide`/`Resolve`), lifecycle
+  hooks (`OnStart`/`OnStop`/`Close`), extra HTTP routes and optional custom session storage; plugin
+  config under `plugins.<name>.*`.
+- Per-run context (`lazeltool.RequestFromContext`) with trusted principal/metadata and structured
+  run artifacts (`SetArtifact`/`AppendArtifact`) returned through `/v1/run` and SSE `done`.
+- Per-session serialization of concurrent runs and `ResetSession` support.
 - HTTP API: `POST /v1/run`, `POST /v1/stream` (SSE), `GET /healthz`, `GET /readyz`,
-  `GET /metadata`.
+  `GET /metadata`, plus plugin routes.
 - Pluggable HTTP API authentication with a built-in Bearer token authenticator (`auth.enabled`,
   `auth.tokens`, `LAZEL_AUTH_*`); custom implementations via `auth.Authenticator`.
 - Structured logging (`zerolog`) without secrets, graceful shutdown on SIGTERM/SIGINT.
@@ -203,7 +267,7 @@ Lazel is consumed as a bzlmod module. Pick the revision you want (use a commit s
 # MODULE.bazel in your repository
 module(name = "my_agents")
 
-bazel_dep(name = "lazel_agents", version = "0.1.1")
+bazel_dep(name = "lazel_agents", version = "0.2.0")
 git_override(
     module_name = "lazel_agents",
     remote = "https://github.com/MrDan4es/lazel-agents.git",
@@ -214,14 +278,14 @@ git_override(
 Then import the public API in your `BUILD.bazel`:
 
 ```python
-load("@lazel_agents//:defs.bzl", "lazel_agent", "lazel_tool")
+load("@lazel_agents//:defs.bzl", "lazel_agent", "lazel_plugin", "lazel_tool")
 ```
 
 `git_override` is the only Bazel setup step: the module brings its own `rules_go`, `rules_oci`,
 `rules_pkg` and distroless base image pin. Go code imports the runtime as
 `github.com/mrdan4es/lazel-agents/runtime/...`; for standalone Go modules (outside Bazel) use
-`go get github.com/mrdan4es/lazel-agents/runtime@v0.1.1` (the module has its own `go.mod` in
-`runtime/`, so Go expects a `runtime/v0.1.1` tag).
+`go get github.com/mrdan4es/lazel-agents/runtime@v0.2.0` (the module has its own `go.mod` in
+`runtime/`, so Go expects a `runtime/v0.2.0` tag).
 
 ## Getting started
 
@@ -271,9 +335,10 @@ container usage.
 
 ## Project status
 
-Early development (`v0.1.1`, design v0.9). The Starlark rules, Go runtime, AST tool generator,
-examples and OCI image target are implemented and covered by tests; HTTP API authentication,
-metrics/telemetry and production hardening are still ahead. APIs may change before 1.0.
+Early development (`v0.2.0`, design v0.9). The Starlark rules, Go runtime, AST tool generator,
+plugins/service registry/lifecycle, per-run context and artifacts, custom sessions, examples and
+OCI image target are implemented and covered by tests; metrics/telemetry, proxy-aware HTTP
+configuration and production hardening are still ahead. APIs may change before 1.0.
 
 ## Documentation
 
