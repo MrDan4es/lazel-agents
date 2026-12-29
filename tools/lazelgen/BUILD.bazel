@@ -1,0 +1,20 @@
+load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
+
+go_library(
+    name = "lazelgen_lib",
+    srcs = ["main.go"],
+    importpath = "github.com/mrdan4es/lazel-agents/tools/lazelgen",
+    visibility = ["//visibility:private"],
+)
+
+go_binary(
+    name = "lazelgen",
+    embed = [":lazelgen_lib"],
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "lazelgen_test",
+    srcs = ["main_test.go"],
+    embed = [":lazelgen_lib"],
+)

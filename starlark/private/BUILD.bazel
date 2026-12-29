@@ -3,4 +3,5 @@ exports_files([
     "descriptor.bzl",
     "runtime.bzl",
     "image.bzl",
+    "lazelgen.bzl",
 ])
