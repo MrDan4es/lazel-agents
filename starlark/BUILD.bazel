@@ -1,0 +1,7 @@
+exports_files([
+    "defs.bzl",
+    "agent.bzl",
+    "tool.bzl",
+])
+
+package(default_visibility = ["//visibility:public"])
