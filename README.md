@@ -95,10 +95,10 @@ bazel build //agents/researcher:researcher_image
 ```
 
 Ready-to-run examples live in [`examples/todo-agent`](examples/todo-agent) (stateful in-memory tools)
-and [`examples/weather-agent`](examples/weather-agent) (real Open-Meteo API integration). Each example
-is a standalone bzlmod module and Go module with its own `MODULE.bazel`/`go.mod` (pointing to this
-checkout via `local_path_override`/`replace`), so it can be built and copied on its own:
-`cd examples/todo-agent && bazel build //:todo_agent`.
+and [`examples/weather-agent`](examples/weather-agent) (real Open-Meteo API integration); each has
+its own README. Each example is a standalone bzlmod module and Go module with its own
+`MODULE.bazel`/`go.mod` (pointing to this checkout via `local_path_override`/`replace`), so it can be
+built and copied on its own: `cd examples/todo-agent && bazel build //:todo_agent`.
 
 ## What you get
 
