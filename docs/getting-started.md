@@ -62,7 +62,7 @@ Terminal 2:
 LAZEL_HTTP_LISTEN_ADDR=:18080 \
 LAZEL_MODEL_BASE_URL=http://127.0.0.1:18081/v1 \
 LAZEL_MODEL_NAME=openai/mock \
-bazel run //examples/todo-agent:todo_agent
+cd examples/todo-agent && bazel run //:todo_agent
 ```
 
 ## Call the agent
@@ -109,20 +109,21 @@ tool itself) and needs a model endpoint for the agent loop:
 LAZEL_MODEL_BASE_URL=... \
 LAZEL_MODEL_NAME=openai/<your-model> \
 LAZEL_MODEL_API_KEY=... \
-bazel run //examples/weather-agent:weather_agent
+cd examples/weather-agent && bazel run //:weather_agent
 ```
 
 ## OCI image
 
 ```bash
-bazel build //examples/todo-agent:todo_agent_image
-bazel build //examples/todo-agent:todo_agent_image_tarball
+cd examples/todo-agent
+bazel build //:todo_agent_image
+bazel build //:todo_agent_image_tarball
 ```
 
 Load and run:
 
 ```bash
-docker load -i bazel-bin/examples/todo-agent/todo_agent_image_load/tarball.tar
+docker load -i bazel-bin/todo_agent_image_load/tarball.tar
 docker run --rm --network host \
   -e LAZEL_MODEL_BASE_URL=http://127.0.0.1:18081/v1 \
   -e LAZEL_MODEL_NAME=openai/mock \
@@ -133,8 +134,19 @@ The image is `linux/amd64`, `distroless/static`, runs as user `65532`, and uses 
 entrypoint. The same targets are generated for every `lazel_agent()` (`:<name>_image`,
 `:<name>_image_tarball`, `:<name>_image_load`).
 
+## Examples as standalone modules
+
+Each example under `examples/` is its own bzlmod module and Go module (`MODULE.bazel` with
+`local_path_override` to `../..`, and `go.mod` with `replace` to `../../runtime`). Build and test
+them from their directories:
+
+```bash
+(cd examples/todo-agent && bazel test //...)
+(cd examples/weather-agent && bazel test //...)
+```
+
 ## Tests
 
 ```bash
-bazel test //runtime/... //examples/... //tools/...
+bazel test //runtime/... //tools/...
 ```

@@ -1,10 +1,10 @@
-load("//starlark:defs.bzl", "lazel_agent", "lazel_tool")
+load("@lazel_agents//:defs.bzl", "lazel_agent", "lazel_tool")
 
 lazel_tool(
     name = "weather",
-    config_defaults = "//examples/weather-agent/tools/weather:defaults.yml",
-    library = "//examples/weather-agent/tools/weather",
-    visibility = ["//examples/weather-agent:__subpackages__"],
+    config_defaults = "//tools/weather:defaults.yml",
+    library = "//tools/weather",
+    visibility = ["//:__subpackages__"],
 )
 
 lazel_agent(

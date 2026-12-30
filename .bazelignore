@@ -1,0 +1,3 @@
+# Examples are standalone Bzlmod modules with their own MODULE.bazel and go.mod;
+# build/test them from their own directories.
+examples

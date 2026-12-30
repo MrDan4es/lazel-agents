@@ -40,8 +40,8 @@ to `False`.
 ```python
 lazel_tool(
     name = "todo",
-    library = "//examples/todo-agent/tools/todo",
-    config_defaults = "//examples/todo-agent/tools/todo:defaults.yml",
+    library = "//tools/todo",
+    config_defaults = "//tools/todo:defaults.yml",
 )
 ```
 

@@ -106,7 +106,8 @@ lazel-agents/
 ├── webui/                       # исходники веб-чата (assistant-ui, Tailwind, Vite); dist коммитится в runtime/webui
 ├── tools/
 │   └── validator/               # build-time проверка секретов и генерация labels
-├── examples/
+├── examples/                    # самостоятельные bzlmod/Go-модули (свой MODULE.bazel и go.mod)
+│   ├── todo-agent/
 │   └── weather-agent/
 └── tests/
     ├── starlark/

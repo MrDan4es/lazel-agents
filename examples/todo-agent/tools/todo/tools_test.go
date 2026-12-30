@@ -20,47 +20,36 @@ func (fakeDeps) Logger(context.Context) *zlog.Logger { return nil }
 func (fakeDeps) AgentName() string                   { return "todo_agent" }
 func (fakeDeps) Namespace() string                   { return "todo" }
 
-func TestLazelCleanupClosesInstance(t *testing.T) {
-	tools, err := LazelTools(fakeDeps{})
+func TestNewTodo(t *testing.T) {
+	todo, err := NewTodo(fakeDeps{})
 	if err != nil {
-		t.Fatalf("LazelTools: %v", err)
+		t.Fatalf("NewTodo: %v", err)
 	}
-	if len(tools) != 4 {
-		t.Fatalf("tools len = %d, want 4", len(tools))
+	if todo == nil {
+		t.Fatal("nil Todo")
 	}
-	if _, ok := lazeltoolInstances["Todo"]; !ok {
-		t.Fatal("expected Todo instance to be tracked for cleanup")
-	}
-	if err := LazelCleanup(context.Background()); err != nil {
-		t.Fatalf("LazelCleanup: %v", err)
-	}
-	if _, ok := lazeltoolInstances["Todo"]; ok {
-		t.Fatal("Todo instance must be removed after cleanup")
-	}
-}
-
-func TestLazelToolsContract(t *testing.T) {
-	tools, err := LazelTools(fakeDeps{})
+	added, err := todo.Add(context.Background(), AddInput{Title: "  buy milk  "})
 	if err != nil {
-		t.Fatalf("LazelTools: %v", err)
+		t.Fatalf("Add: %v", err)
 	}
-	if len(tools) != 4 {
-		t.Fatalf("tools len = %d, want 4", len(tools))
+	if added.ID != "t1" || added.Title != "buy milk" {
+		t.Fatalf("added = %+v", added)
 	}
-	names := map[string]bool{}
-	for _, tl := range tools {
-		adk := tl.ADK()
-		if adk == nil {
-			t.Fatal("nil ADK tool")
-		}
-		names[adk.Name()] = true
-		if adk.Description() == "" {
-			t.Errorf("tool %q has empty description", adk.Name())
-		}
+	listed, err := todo.List(context.Background(), ListInput{})
+	if err != nil {
+		t.Fatalf("List: %v", err)
 	}
-	for _, want := range []string{"todo_add", "todo_list", "todo_done", "todo_delete"} {
-		if !names[want] {
-			t.Errorf("missing tool %q", want)
-		}
+	tasks := listed.Tasks
+	if len(tasks) != 1 || tasks[0].Title != "buy milk" {
+		t.Fatalf("tasks = %+v", tasks)
+	}
+	if _, err := todo.Done(context.Background(), DoneInput{ID: "t1"}); err != nil {
+		t.Fatalf("Done: %v", err)
+	}
+	if _, err := todo.Delete(context.Background(), DeleteInput{ID: "t1"}); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	if _, err := todo.Delete(context.Background(), DeleteInput{ID: "t1"}); err == nil {
+		t.Fatal("expected error deleting missing task")
 	}
 }

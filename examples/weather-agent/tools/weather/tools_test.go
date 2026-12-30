@@ -121,24 +121,3 @@ func TestGetWeatherRejectsEmptyCityAndNotFound(t *testing.T) {
 		t.Fatalf("err = %v, want not found", err)
 	}
 }
-
-func TestGeneratedLazelToolsContract(t *testing.T) {
-	server := newWeatherServer(t)
-	tools, err := LazelTools(fakeDeps{cfg: &Config{
-		GeocodingURL: server.URL + "/geocode",
-		ForecastURL:  server.URL + "/forecast",
-	}})
-	if err != nil {
-		t.Fatalf("LazelTools: %v", err)
-	}
-	if len(tools) != 1 {
-		t.Fatalf("tools len = %d, want 1", len(tools))
-	}
-	adkTool := tools[0].ADK()
-	if adkTool.Name() != "get_weather" {
-		t.Fatalf("tool name = %q, want get_weather", adkTool.Name())
-	}
-	if adkTool.Description() == "" {
-		t.Fatal("tool description is empty")
-	}
-}

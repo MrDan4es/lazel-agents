@@ -11,15 +11,15 @@ go_library(
     ],
     importpath = "github.com/mrdan4es/lazel-agents/examples/weather-agent/tools/weather",
     visibility = ["//visibility:public"],
-    deps = ["//runtime/lazeltool"],
+    deps = ["@lazel_agents//runtime/lazeltool"],
 )
 
 go_test(
     name = "weather_test",
     srcs = ["tools_test.go"],
-    embed = ["//examples/weather-agent:weather"],
+    embed = ["//:weather"],
     deps = [
-        "//runtime/lazeltool",
-        "//runtime/zlog",
+        "@lazel_agents//runtime/lazeltool",
+        "@lazel_agents//runtime/zlog",
     ],
 )

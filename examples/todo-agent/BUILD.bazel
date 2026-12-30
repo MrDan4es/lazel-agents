@@ -1,10 +1,10 @@
-load("//starlark:defs.bzl", "lazel_agent", "lazel_tool")
+load("@lazel_agents//:defs.bzl", "lazel_agent", "lazel_tool")
 
 lazel_tool(
     name = "todo",
-    config_defaults = "//examples/todo-agent/tools/todo:defaults.yml",
-    library = "//examples/todo-agent/tools/todo",
-    visibility = ["//examples/todo-agent:__subpackages__"],
+    config_defaults = "//tools/todo:defaults.yml",
+    library = "//tools/todo",
+    visibility = ["//:__subpackages__"],
 )
 
 lazel_agent(

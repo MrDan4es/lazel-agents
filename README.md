@@ -95,7 +95,10 @@ bazel build //agents/researcher:researcher_image
 ```
 
 Ready-to-run examples live in [`examples/todo-agent`](examples/todo-agent) (stateful in-memory tools)
-and [`examples/weather-agent`](examples/weather-agent) (real Open-Meteo API integration).
+and [`examples/weather-agent`](examples/weather-agent) (real Open-Meteo API integration). Each example
+is a standalone bzlmod module and Go module with its own `MODULE.bazel`/`go.mod` (pointing to this
+checkout via `local_path_override`/`replace`), so it can be built and copied on its own:
+`cd examples/todo-agent && bazel build //:todo_agent`.
 
 ## What you get
 
@@ -114,7 +117,7 @@ The result is a small HTTP service, not just a library:
 LAZEL_MODEL_BASE_URL=http://127.0.0.1:18081/v1 \
 LAZEL_MODEL_NAME=openai/<your-model> \
 LAZEL_MODEL_API_KEY=... \
-bazel run //examples/todo-agent:todo_agent
+bazel run //:todo_agent   # from examples/todo-agent
 ```
 
 ```bash
@@ -340,7 +343,7 @@ Requirements:
 2. Run an example:
 
    ```bash
-   bazel run //examples/todo-agent:todo_agent
+   cd examples/todo-agent && bazel run //:todo_agent
    ```
 
 3. Call it:
@@ -355,8 +358,9 @@ Requirements:
 4. Build the image:
 
    ```bash
-   bazel build //examples/todo-agent:todo_agent_image
-   bazel build //examples/todo-agent:todo_agent_image_tarball
+   cd examples/todo-agent
+   bazel build //:todo_agent_image
+   bazel build //:todo_agent_image_tarball
    ```
 
 See [`docs/getting-started.md`](docs/getting-started.md) for configuration, the mock LLM and

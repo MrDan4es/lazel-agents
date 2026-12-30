@@ -1,0 +1,15 @@
+module(
+    name = "lazel_weather_example",
+    version = "0.0.0",
+)
+
+# Lazel is consumed as a regular bzlmod module. In this repository the example
+# points at the local checkout; in a standalone copy replace the override with
+# the git_override from the README.
+bazel_dep(name = "lazel_agents", version = "0.4.1")
+local_path_override(
+    module_name = "lazel_agents",
+    path = "../..",
+)
+
+bazel_dep(name = "rules_go", version = "0.66.0")
