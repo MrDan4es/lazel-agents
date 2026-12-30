@@ -54,6 +54,10 @@ type Options struct {
 	// used, config defaults). May be nil when nothing is embedded.
 	Assets FS
 
+	// WebUI serves the embedded browser chat UI on GET / when true. It is set
+	// by lazel_agent(web_ui = True).
+	WebUI bool
+
 	Tools   []ToolFactory
 	Plugins []PluginFactory
 
@@ -87,6 +91,7 @@ type Descriptor struct {
 	Instruction    string            `json:"instruction"`
 	InstructionSrc string            `json:"instruction_src"`
 	EnvPrefix      string            `json:"env_prefix"`
+	WebUI          bool              `json:"web_ui"`
 	Tools          []AgentToolInfo   `json:"tools"`
 	Plugins        []AgentPluginInfo `json:"plugins,omitempty"`
 }

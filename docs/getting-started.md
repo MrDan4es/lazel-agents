@@ -5,7 +5,7 @@
 Add the module to your `MODULE.bazel`:
 
 ```python
-bazel_dep(name = "lazel_agents", version = "0.3.1")
+bazel_dep(name = "lazel_agents", version = "0.4.0")
 git_override(
     module_name = "lazel_agents",
     remote = "https://github.com/MrDan4es/lazel-agents.git",
@@ -21,7 +21,7 @@ load("@lazel_agents//:defs.bzl", "lazel_agent", "lazel_tool")
 
 No additional Bazel repositories or toolchain setup is required. For Go-only consumers, the runtime
 is a separate Go module (`github.com/mrdan4es/lazel-agents/runtime`, `go.mod` lives in `runtime/`), so
-the corresponding Go tag is `runtime/v0.3.1`.
+the corresponding Go tag is `runtime/v0.4.0`.
 
 ## Requirements
 
@@ -84,6 +84,21 @@ curl -N -sS -X POST http://127.0.0.1:18080/v1/stream \
 Reuse the same `session_id` for a multi-turn conversation. `/v1/stream` emits `delta` events and a
 final `done` event with the session id (and `artifacts` when tools produced them). Plugins can add
 shared services, lifecycle hooks and extra HTTP routes; see [api.md](api.md).
+
+## Browser chat UI
+
+Add `web_ui = True` to `lazel_agent()` (the todo example already has it) and open
+<http://127.0.0.1:8080/> after starting the agent — the URL is also printed on startup
+(`web UI available at http://localhost:8080/`). The UI uses assistant-ui's prestyled components
+(MIT) in a dark theme: a session sidebar, streaming answers, markdown rendering, an action bar and
+collapsible tool-call rows (`Used tool: <name>` with arguments and result).
+
+The static bundle is embedded into the binary, so no extra container or Node runtime is needed at
+run time. Conversations are stored by the runtime's ADK session service: in memory by default, or
+a persistent service when a plugin provides one (`lazeltool.ProvideSession`). The sidebar is fed by
+`/v1/sessions`; reloading the page restores the selected session and its messages, including tool
+calls. If `auth.enabled` is true, the page stays accessible and asks for a bearer token before
+calling the API. Rebuild instructions for the frontend are in [`webui/README.md`](../webui/README.md).
 
 ## Weather example (real API)
 

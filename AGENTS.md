@@ -65,6 +65,12 @@ health-эндпоинтами и graceful shutdown.
 - **HTTP API MVP**: `POST /v1/run`, `POST /v1/stream` (SSE `delta`/`done`/`error`), `GET /healthz`,
   `GET /readyz`, `GET /metadata`; без `/agents/{name}`. Сессии по умолчанию stateless/in-memory.
   Реализация — `runtime/server` (`NewHandler`/`New`), `runtime.Run` собирает Fx-граф.
+- **Веб-чат (opt-in)**: `lazel_agent(web_ui = True)` встраивает статику `runtime/webui/dist`
+  (исходники — `webui/`, assistant-ui prestyled-компоненты + Tailwind v4, MIT) и отдаёт её на `GET /`.
+  UI построен на `useRemoteThreadListRuntime`: сайдбар сессий через `/v1/sessions`, история и
+  тул-коллы восстанавливаются с бэка (`/v1/stream` отдаёт `tool_call`/`tool_result`). Сессии живут
+  в ADK `session.Service` (in-memory по умолчанию, персистентность — через плагин). При включённой
+  auth статика публична, а API остаётся защищённым.
 - **LLM provider MVP**: OpenAI-совместимый Chat Completions через ADK `model/openaimodel`;
   формат модели `<provider>/<model>`, в MVP `openai/<model>`.
 - **Зависимости runtime** — только открытые Go-модули (viper, mapstructure, pflag, zerolog,
@@ -93,9 +99,11 @@ lazel-agents/
 │   ├── lazeltool/               # публичный Go API инструментов
 │   ├── config/                  # AgentConfig, embedded defaults, env override
 │   ├── agent/                   # ADK v2: llmagent, runner, sessions, limits
-│   ├── server/                  # HTTP/SSE, health, metadata
+│   ├── server/                  # HTTP/SSE, health, metadata, sessions API
+│   ├── webui/                   # встроенный веб-чат (go:embed dist)
 │   ├── telemetry/               # метрики и OTel hooks
 │   └── lifecycle/               # fx-интеграция, signals, graceful shutdown
+├── webui/                       # исходники веб-чата (assistant-ui, Tailwind, Vite); dist коммитится в runtime/webui
 ├── tools/
 │   └── validator/               # build-time проверка секретов и генерация labels
 ├── examples/
@@ -129,8 +137,9 @@ lazel-agents/
 ## Статус
 
 Реализованы Starlark-макросы (`lazel_agent`, `lazel_tool`), Go runtime (config, tools, ADK v2,
-HTTP/SSE, Fx lifecycle, zlog), примеры `examples/weather-agent` и `examples/todo-agent`, а также
-OCI image (глава 12 дизайна: `:<agent>_image`, tarball и secret validation). Следующие шаги —
+HTTP/SSE, Fx lifecycle, zlog), примеры `examples/weather-agent` и `examples/todo-agent`, встроенный
+opt-in веб-чат (`web_ui = True`, assistant-ui), а также OCI image (глава 12 дизайна:
+`:<agent>_image`, tarball и secret validation). Следующие шаги —
 metrics/telemetry и расширение документации. Перед началом работ по этапам проверяйте открытые
 вопросы в разделе 18 дизайна (importpath из `rules_go`, модель поставки runtime, формат model API,
 сессии, base image, секреты из файлов, escape hatch, версионирование, build-time validation).

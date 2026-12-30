@@ -128,10 +128,24 @@ func (s *Service) Run(ctx context.Context, req agentapi.Request) (agentapi.Resul
 
 // RunStream executes one turn and calls onDelta for each streamed text delta.
 func (s *Service) RunStream(ctx context.Context, req agentapi.Request, onDelta func(delta string)) (agentapi.Result, error) {
-	return s.execute(ctx, req, true, onDelta)
+	var onEvent func(agentapi.StreamEvent)
+	if onDelta != nil {
+		onEvent = func(ev agentapi.StreamEvent) {
+			if ev.Type == agentapi.StreamDelta {
+				onDelta(ev.Delta)
+			}
+		}
+	}
+	return s.execute(ctx, req, true, onEvent)
 }
 
-func (s *Service) execute(ctx context.Context, req agentapi.Request, stream bool, onDelta func(string)) (agentapi.Result, error) {
+// RunStreamEvents executes one turn and emits text deltas plus structured
+// tool call/result events.
+func (s *Service) RunStreamEvents(ctx context.Context, req agentapi.Request, onEvent func(agentapi.StreamEvent)) (agentapi.Result, error) {
+	return s.execute(ctx, req, true, onEvent)
+}
+
+func (s *Service) execute(ctx context.Context, req agentapi.Request, stream bool, onEvent func(agentapi.StreamEvent)) (agentapi.Result, error) {
 	sessionID := strings.TrimSpace(req.SessionID)
 	if sessionID == "" {
 		sessionID = newID("s")
@@ -158,6 +172,43 @@ func (s *Service) execute(ctx context.Context, req agentapi.Request, stream bool
 		runCfg.MaxLLMCalls = s.limits.MaxModelCalls
 	}
 
+	emit := func(ev agentapi.StreamEvent) {
+		if onEvent != nil {
+			onEvent(ev)
+		}
+	}
+	emitText := func(delta string) {
+		if delta == "" {
+			return
+		}
+		emit(agentapi.StreamEvent{Type: agentapi.StreamDelta, Delta: delta})
+	}
+
+	nextCallID := 0
+	pendingCalls := map[string][]string{}
+	appendPending := func(name, id string) {
+		pendingCalls[name] = append(pendingCalls[name], id)
+	}
+	takePending := func(name, id string) string {
+		ids := pendingCalls[name]
+		if id != "" {
+			for i, pending := range ids {
+				if pending == id {
+					pendingCalls[name] = append(ids[:i], ids[i+1:]...)
+					break
+				}
+			}
+			return id
+		}
+		if len(ids) > 0 {
+			id = ids[0]
+			pendingCalls[name] = ids[1:]
+			return id
+		}
+		nextCallID++
+		return fmt.Sprintf("call_%d", nextCallID)
+	}
+
 	var partialAccumulated string
 	var finalText string
 	emittedPartialForResponse := false
@@ -177,16 +228,54 @@ func (s *Service) execute(ctx context.Context, req agentapi.Request, stream bool
 					delta = text[len(partialAccumulated):]
 				}
 				partialAccumulated = text
-				if delta != "" && onDelta != nil {
-					onDelta(delta)
+				if delta != "" {
+					emitText(delta)
 					emittedPartialForResponse = true
 				}
 			}
 			continue
 		}
-		if hasFunctionCall(ev) {
-			// Intermediate tool-call event; reset accumulated text so it does
-			// not leak into the final answer.
+
+		hasToolEvent := false
+		for call := range ev.FunctionCalls() {
+			if call == nil {
+				continue
+			}
+			hasToolEvent = true
+			callID := call.ID
+			if callID == "" {
+				nextCallID++
+				callID = fmt.Sprintf("call_%d", nextCallID)
+			}
+			appendPending(call.Name, callID)
+			emit(agentapi.StreamEvent{
+				Type: agentapi.StreamToolCall,
+				ToolCall: &agentapi.ToolCall{
+					ID:   callID,
+					Name: call.Name,
+					Args: call.Args,
+				},
+			})
+		}
+		for resp := range ev.FunctionResponses() {
+			if resp == nil {
+				continue
+			}
+			hasToolEvent = true
+			callID := takePending(resp.Name, resp.ID)
+			emit(agentapi.StreamEvent{
+				Type: agentapi.StreamToolResult,
+				ToolResult: &agentapi.ToolResult{
+					ID:      callID,
+					Name:    resp.Name,
+					Result:  resp.Response,
+					IsError: functionResponseIsError(resp.Response),
+				},
+			})
+		}
+		if hasToolEvent {
+			// Intermediate tool event; reset accumulated text so it does not
+			// leak into the final answer.
 			partialAccumulated = ""
 			emittedPartialForResponse = false
 			continue
@@ -195,11 +284,11 @@ func (s *Service) execute(ctx context.Context, req agentapi.Request, stream bool
 			text := strings.TrimSpace(contentText(ev))
 			if text != "" {
 				finalText = text
-				if onDelta != nil && !emittedPartialForResponse {
-					onDelta(text)
-				} else if onDelta != nil && partialAccumulated != "" && strings.HasPrefix(text, partialAccumulated) {
+				if !emittedPartialForResponse {
+					emitText(text)
+				} else if partialAccumulated != "" && strings.HasPrefix(text, partialAccumulated) {
 					if rest := strings.TrimSpace(text[len(partialAccumulated):]); rest != "" {
-						onDelta(rest)
+						emitText(rest)
 					}
 				}
 			}

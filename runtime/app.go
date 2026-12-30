@@ -112,7 +112,7 @@ func runApp(ctx context.Context, opts Options) error {
 		}
 	}
 
-	serverOpts := server.Options{Routes: routes}
+	serverOpts := server.Options{Routes: routes, WebUI: opts.WebUI}
 	appOpts := fx.Options(
 		fx.Supply(loaded, logger, meta),
 		fx.Provide(

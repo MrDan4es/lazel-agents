@@ -23,4 +23,5 @@ Never invent task IDs: always use the IDs returned by todo_list.
 """,
     model = "openai/Qwen4-35B-A3B",
     tools = [":todo"],
+    web_ui = True,
 )

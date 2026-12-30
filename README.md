@@ -39,6 +39,7 @@ distroless/static OCI image.
 | Agents need shared services, storage and custom transports | `lazel_plugin()` SPI: service registry, lifecycle hooks, routes, sessions |
 | Tools lack trusted request context and structured side effects | Per-run context (`RequestFromContext`) and run artifacts |
 | Packaging agents is ad-hoc | Repeatable `:agent` and `:agent_image` Bazel targets |
+| Testing an agent in a browser needs extra tooling | Opt-in embedded chat UI (`web_ui = True`, assistant-ui) |
 | Builds depend on local tooling and mutable images | Bazel build graph, pinned toolchain and base image digest |
 
 Lazel does not replace Google ADK. It makes ADK part of a reproducible build-and-deploy workflow.
@@ -62,6 +63,7 @@ lazel_agent(
     model = "openai/<your-model>",
     instruction = "You are a research assistant.",
     tools = [":search"],
+    web_ui = True,  # optional: serve a browser chat UI on GET /
 )
 ```
 
@@ -131,6 +133,23 @@ curl -sS -X POST http://127.0.0.1:8080/v1/run \
 Streaming is available via `POST /v1/stream` (SSE `delta` / `done` / `error`); the `done` event
 also carries run artifacts when tools produced any. Authentication is pluggable via
 `auth.enabled`/Bearer tokens or a custom `auth.Authenticator`.
+
+### Browser chat UI (`web_ui = True`)
+
+With `web_ui = True`, start the agent and open the printed link (`web UI available at ...`, e.g.
+<http://127.0.0.1:8080/>) to chat with the agent in a browser. The UI is built on
+[assistant-ui](https://www.assistant-ui.com/) (MIT) with a dark theme, a session sidebar, markdown,
+an action bar and collapsible tool-call rows (`Used tool: <name>`).
+
+<p align="center">
+  <img src="docs/assets/webui.png" alt="Lazel browser chat UI with a todo_agent tool call" width="900">
+</p>
+
+Sessions are listed and restored through `/v1/sessions` on top of the runtime's ADK session service
+(in memory by default, or a persistent service provided by a plugin). Streaming responses come from
+`POST /v1/stream`, which emits `delta`, `tool_call`, `tool_result`, `done` and `error` SSE events.
+Static assets are embedded into the agent binary; when API authentication is enabled the UI asks for
+a bearer token while API endpoints stay protected.
 
 ## Why Lazel?
 
@@ -256,8 +275,11 @@ run-context and artifact contracts.
 - Typed service keys (`lazelservice.Key[T]`), typed `lazeltool.LoadConfig[T]` with validation and
   embedded per-tool/per-plugin `config_defaults`.
 - Per-session serialization of concurrent runs and `ResetSession` support.
-- HTTP API: `POST /v1/run`, `POST /v1/stream` (SSE), `GET /healthz`, `GET /readyz`,
-  `GET /metadata`, plus plugin routes.
+- HTTP API: `POST /v1/run`, `POST /v1/stream` (SSE `delta`/`tool_call`/`tool_result`/`done`/`error`),
+  `GET /healthz`, `GET /readyz`, `GET /metadata`, sessions CRUD/history under `/v1/sessions`, plus
+  plugin routes.
+- Opt-in embedded browser chat UI (`lazel_agent(web_ui = True)`): assistant-ui frontend served on
+  `GET /` with session sidebar, tool-call cards and persisted session history.
 - Pluggable HTTP API authentication with a built-in Bearer token authenticator (`auth.enabled`,
   `auth.tokens`, `LAZEL_AUTH_*`); custom implementations via `auth.Authenticator`.
 - Structured logging (`zerolog`) without secrets, graceful shutdown on SIGTERM/SIGINT.
@@ -274,7 +296,7 @@ Lazel is consumed as a bzlmod module. Pick the revision you want (use a commit s
 # MODULE.bazel in your repository
 module(name = "my_agents")
 
-bazel_dep(name = "lazel_agents", version = "0.3.1")
+bazel_dep(name = "lazel_agents", version = "0.4.0")
 git_override(
     module_name = "lazel_agents",
     remote = "https://github.com/MrDan4es/lazel-agents.git",
@@ -291,8 +313,8 @@ load("@lazel_agents//:defs.bzl", "lazel_agent", "lazel_plugin", "lazel_tool")
 `git_override` is the only Bazel setup step: the module brings its own `rules_go`, `rules_oci`,
 `rules_pkg` and distroless base image pin. Go code imports the runtime as
 `github.com/mrdan4es/lazel-agents/runtime/...`; for standalone Go modules (outside Bazel) use
-`go get github.com/mrdan4es/lazel-agents/runtime@v0.3.1` (the module has its own `go.mod` in
-`runtime/`, so Go expects a `runtime/v0.3.1` tag).
+`go get github.com/mrdan4es/lazel-agents/runtime@v0.4.0` (the module has its own `go.mod` in
+`runtime/`, so Go expects a `runtime/v0.4.0` tag).
 
 ## Getting started
 
@@ -342,12 +364,12 @@ container usage.
 
 ## Project status
 
-Early development (`v0.3.1`, design v0.9). The Starlark rules, Go runtime, AST tool generator,
+Early development (`v0.4.0`, design v0.9). The Starlark rules, Go runtime, AST tool generator,
 plugins/service registry/lifecycle, per-run context and artifacts, custom sessions, examples and
 OCI image target are implemented and covered by tests; metrics/telemetry, proxy-aware HTTP
-configuration and production hardening are still ahead. APIs may change before 1.0. `v0.3.1`
-adds the `//:gazelle` target and aligns example/runtime BUILD files with Gazelle conventions
-(while retaining the typed APIs and 0.2.1 fixes from 0.3.0).
+configuration and production hardening are still ahead. APIs may change before 1.0. `v0.4.0`
+adds the opt-in embedded browser chat UI (`web_ui = True`), structured tool-call/tool-result SSE
+streaming events and the server-side sessions API with history (`/v1/sessions`).
 
 ## Documentation
 

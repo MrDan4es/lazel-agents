@@ -1,0 +1,15 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "webui",
+    srcs = ["webui.go"],
+    embedsrcs = glob(["dist/**"]),
+    importpath = "github.com/mrdan4es/lazel-agents/runtime/webui",
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "webui_test",
+    srcs = ["webui_test.go"],
+    embed = [":webui"],
+)

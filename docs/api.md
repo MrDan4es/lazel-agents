@@ -14,6 +14,7 @@ lazel_agent(
     tools = [":search"],
     config_defaults = "config.yml",
     env_prefix = None,
+    web_ui = False,
     visibility = None,
 )
 ```
@@ -29,6 +30,10 @@ Creates the targets:
 - `:<name>_bootstrap_lib` / `:<name>` — generated bootstrap and compiled binary.
 
 `instruction` and `instruction_src` are mutually exclusive and one of them is required.
+
+`web_ui = True` embeds the browser chat UI (assistant-ui, see [`../webui/README.md`](../webui/README.md))
+into the binary and serves it on `GET /`. The flag is recorded in `:<name>_descriptor` and defaults
+to `False`.
 
 ## `lazel_tool()`
 
@@ -158,10 +163,40 @@ func LazelTools(deps lazeltool.Deps) ([]lazeltool.Tool, error) {
 
 - `POST /v1/run` — `{"input":"...","session_id":"...","metadata":{"k":"v"}}` →
   `{"session_id":"...","output":"...","artifacts":{...}}`
-- `POST /v1/stream` — same request, SSE events `delta`, `done` (may include `artifacts`), `error`
+- `POST /v1/stream` — same request, SSE events:
+  - `delta` — `{"delta":"...","session_id":"..."}` incremental text;
+  - `tool_call` — `{"tool_call_id":"...","name":"...","args":{...},"session_id":"..."}` model-requested tool call;
+  - `tool_result` — `{"tool_call_id":"...","name":"...","result":{...},"is_error":false,"session_id":"..."}` tool outcome;
+  - `done` — `{"session_id":"..."}` (may include `artifacts`);
+  - `error` — `{"error":"..."}`
 - `GET /healthz` — liveness
 - `GET /readyz` — readiness
 - `GET /metadata` — agent name, description and model
+- `GET /` — embedded browser chat UI when `lazel_agent(web_ui = True)` (otherwise `404`); static
+  assets are served from `/assets/` and unknown non-asset paths fall back to `index.html`
+
+### Sessions API
+
+Backed by the ADK `session.Service` used by the agent: in-memory by default, or the persistent
+service provided by a plugin (`lazeltool.ProvideSession` / `lazelservice.Session.Provide`).
+Sessions are exposed under the runtime user id; `archived` is stored in the session state so it
+survives reloads with a persistent service.
+
+- `GET /v1/sessions` — `{"sessions":[{"id","title","status","updated_at"}, ...]}` (newest first)
+- `POST /v1/sessions` — optional `{"id":"..."}` body; creates an empty session and returns
+  `201 {"id","title","status","updated_at"}`
+- `GET /v1/sessions/{id}` — session with derived title and messages:
+  `{"id","title","status","updated_at","messages":[{"id","role","parts":[...],"created_at"}]}`;
+  assistant parts are `text` and `tool-call` (`tool_call_id`, `tool_name`, `args`, `result`,
+  `is_error`), paired from the stored ADK events
+- `PATCH /v1/sessions/{id}` — `{"title":"..."}` and/or `{"archived":true|false}` → `204`
+- `DELETE /v1/sessions/{id}` — removes the session → `204`
+
+The default title is derived from the first user message when no explicit title was set.
+
+The web UI sends turns to `POST /v1/stream` and reuses the `session_id` returned in the `done` event
+until "New chat" is clicked. With API authentication enabled, UI assets stay public while
+`/v1/*` and `/metadata` require a bearer token; the UI prompts for a token on `401`.
 
 `metadata` is caller-supplied data. Trusted identity comes from authentication
 (`auth.Principal`); plugins calling the runner in-process construct `agentapi.Request`

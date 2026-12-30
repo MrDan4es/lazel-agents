@@ -4,10 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mrdan4es/lazel-agents/runtime/agentapi"
 	"github.com/mrdan4es/lazel-agents/runtime/auth"
@@ -381,6 +384,285 @@ func TestStreamDoneIncludesArtifacts(t *testing.T) {
 	body := rec.Body.String()
 	if !strings.Contains(body, `"artifacts"`) {
 		t.Fatalf("done event missing artifacts: %s", body)
+	}
+}
+
+func TestWebUI(t *testing.T) {
+	h := NewHandler(testConfig(), &fakeRunner{output: "hello"}, Metadata{Name: "agent"}, Options{WebUI: true})
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET / status = %d, want 200", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "<div id=\"root\"></div>") {
+		t.Fatalf("GET / body does not look like the UI shell: %s", rec.Body.String())
+	}
+
+	// API routes keep working next to the UI.
+	req = httptest.NewRequest(http.MethodGet, "/metadata", nil)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /metadata status = %d, want 200", rec.Code)
+	}
+
+	// Disabled by default.
+	h = NewHandler(testConfig(), &fakeRunner{}, Metadata{})
+	req = httptest.NewRequest(http.MethodGet, "/", nil)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("GET / without WebUI status = %d, want 404", rec.Code)
+	}
+}
+
+func TestWebUIURL(t *testing.T) {
+	for _, tc := range []struct {
+		ip   string
+		port int
+		want string
+	}{
+		{ip: "0.0.0.0", port: 8080, want: "http://localhost:8080/"},
+		{ip: "::", port: 8080, want: "http://localhost:8080/"},
+		{ip: "127.0.0.1", port: 18080, want: "http://127.0.0.1:18080/"},
+		{ip: "::1", port: 9000, want: "http://[::1]:9000/"},
+	} {
+		addr := &net.TCPAddr{IP: net.ParseIP(tc.ip), Port: tc.port}
+		if got := webUIURL(addr); got != tc.want {
+			t.Fatalf("webUIURL(%s) = %q, want %q", addr, got, tc.want)
+		}
+	}
+	if got := webUIURL(netipWithPort("127.0.0.1", 1234)); got != "http://127.0.0.1:1234/" {
+		t.Fatalf("webUIURL(netip) = %q", got)
+	}
+}
+
+type netipAddr struct{ addr netip.AddrPort }
+
+func (a netipAddr) Network() string { return "tcp" }
+func (a netipAddr) String() string  { return a.addr.String() }
+func netipWithPort(host string, port int) net.Addr {
+	return netipAddr{addr: netip.AddrPortFrom(netip.MustParseAddr(host), uint16(port))}
+}
+
+func TestWebUIPublicAssetsWithAuth(t *testing.T) {
+	cfg := authTestConfig()
+	h := NewHandler(cfg, &fakeRunner{output: "ok"}, Metadata{}, Options{WebUI: true})
+
+	// UI assets are public even when API auth is enabled.
+	for _, path := range []string{"/", "/index.html"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s status = %d, want 200", path, rec.Code)
+		}
+	}
+
+	// API endpoints remain protected.
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodGet, "/metadata", ""},
+		{http.MethodPost, "/v1/run", `{"input":"hi"}`},
+		{http.MethodPost, "/v1/stream", `{"input":"hi"}`},
+	} {
+		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("%s %s status = %d, want 401", tc.method, tc.path, rec.Code)
+		}
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/run", strings.NewReader(`{"input":"hi"}`))
+	req.Header.Set("Authorization", "Bearer secret-token")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("authorized /v1/run status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+}
+
+type fakeEventRunner struct {
+	fakeRunner
+	events []agentapi.StreamEvent
+}
+
+func (f *fakeEventRunner) RunStreamEvents(_ context.Context, req agentapi.Request, onEvent func(agentapi.StreamEvent)) (agentapi.Result, error) {
+	f.lastReq = req
+	for _, ev := range f.events {
+		onEvent(ev)
+	}
+	return agentapi.Result{Output: "ok", SessionID: "s_auto"}, nil
+}
+
+func TestStreamToolEvents(t *testing.T) {
+	h := NewHandler(testConfig(), &fakeEventRunner{events: []agentapi.StreamEvent{
+		{Type: agentapi.StreamToolCall, ToolCall: &agentapi.ToolCall{ID: "call_1", Name: "get_weather", Args: map[string]any{"city": "Tokyo"}}},
+		{Type: agentapi.StreamToolResult, ToolResult: &agentapi.ToolResult{ID: "call_1", Name: "get_weather", Result: map[string]any{"temp": 18}, IsError: true}},
+		{Type: agentapi.StreamDelta, Delta: "hello"},
+	}}, Metadata{})
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/stream", strings.NewReader(`{"input":"hi"}`))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	body := rec.Body.String()
+	for _, want := range []string{
+		"event: tool_call",
+		`"tool_call_id":"call_1"`,
+		`"name":"get_weather"`,
+		`"city":"Tokyo"`,
+		"event: tool_result",
+		`"is_error":true`,
+		"event: delta",
+		"event: done",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("stream missing %q:\n%s", want, body)
+		}
+	}
+}
+
+type fakeSessionStore struct {
+	*fakeRunner
+	sessions map[string]agentapi.SessionDetail
+	order    []string
+}
+
+func (f *fakeSessionStore) ListSessions(context.Context) ([]agentapi.SessionSummary, error) {
+	out := make([]agentapi.SessionSummary, 0, len(f.order))
+	for _, id := range f.order {
+		d := f.sessions[id]
+		out = append(out, agentapi.SessionSummary{ID: d.ID, Title: d.Title, Status: d.Status, UpdatedAt: d.UpdatedAt})
+	}
+	return out, nil
+}
+
+func (f *fakeSessionStore) GetSession(_ context.Context, id string) (*agentapi.SessionDetail, error) {
+	d, ok := f.sessions[id]
+	if !ok {
+		return nil, agentapi.ErrSessionNotFound
+	}
+	return &d, nil
+}
+
+func (f *fakeSessionStore) CreateSession(_ context.Context, id string) (agentapi.SessionSummary, error) {
+	if id == "" {
+		id = "s_created"
+	}
+	now := time.Now().UTC()
+	f.sessions[id] = agentapi.SessionDetail{
+		ID:        id,
+		Status:    "regular",
+		UpdatedAt: now,
+		Messages:  []agentapi.SessionMessage{},
+	}
+	f.order = append([]string{id}, f.order...)
+	return agentapi.SessionSummary{ID: id, Status: "regular", UpdatedAt: now}, nil
+}
+
+func (f *fakeSessionStore) DeleteSession(_ context.Context, id string) error {
+	delete(f.sessions, id)
+	for i, existing := range f.order {
+		if existing == id {
+			f.order = append(f.order[:i], f.order[i+1:]...)
+			break
+		}
+	}
+	return nil
+}
+
+func (f *fakeSessionStore) UpdateSessionMeta(_ context.Context, id string, patch agentapi.SessionMetaPatch) error {
+	d, ok := f.sessions[id]
+	if !ok {
+		return agentapi.ErrSessionNotFound
+	}
+	if patch.Title != nil {
+		d.Title = *patch.Title
+	}
+	if patch.Archived != nil {
+		if *patch.Archived {
+			d.Status = "archived"
+		} else {
+			d.Status = "regular"
+		}
+	}
+	d.UpdatedAt = time.Now().UTC()
+	f.sessions[id] = d
+	return nil
+}
+
+func TestSessionsAPI(t *testing.T) {
+	now := time.Now().UTC()
+	store := &fakeSessionStore{
+		fakeRunner: &fakeRunner{output: "ok"},
+		sessions: map[string]agentapi.SessionDetail{
+			"s1": {
+				ID:        "s1",
+				Title:     "First chat",
+				Status:    "regular",
+				UpdatedAt: now,
+				Messages: []agentapi.SessionMessage{
+					{ID: "u1", Role: "user", Parts: []agentapi.SessionPart{{Type: "text", Text: "hi"}}},
+				},
+			},
+		},
+		order: []string{"s1"},
+	}
+	h := NewHandler(testConfig(), store, Metadata{})
+
+	req := httptest.NewRequest(http.MethodGet, "/v1/sessions", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"First chat"`) {
+		t.Fatalf("list sessions = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	req = httptest.NewRequest(http.MethodPost, "/v1/sessions", strings.NewReader(`{}`))
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated || !strings.Contains(rec.Body.String(), `"s_created"`) {
+		t.Fatalf("create session = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/v1/sessions/s1", nil)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"First chat"`) {
+		t.Fatalf("get session = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/v1/sessions/missing", nil)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("missing session = %d, want 404", rec.Code)
+	}
+
+	req = httptest.NewRequest(http.MethodPatch, "/v1/sessions/s1", strings.NewReader(`{"title":"Renamed","archived":true}`))
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("patch session = %d: %s", rec.Code, rec.Body.String())
+	}
+	detail, _ := store.GetSession(context.Background(), "s1")
+	if detail.Title != "Renamed" || detail.Status != "archived" {
+		t.Fatalf("patched session = %+v", detail)
+	}
+
+	req = httptest.NewRequest(http.MethodDelete, "/v1/sessions/s1", nil)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("delete session = %d: %s", rec.Code, rec.Body.String())
+	}
+	if _, err := store.GetSession(context.Background(), "s1"); !errors.Is(err, agentapi.ErrSessionNotFound) {
+		t.Fatalf("session still exists: %v", err)
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -20,6 +21,7 @@ import (
 	"github.com/mrdan4es/lazel-agents/runtime/config"
 	"github.com/mrdan4es/lazel-agents/runtime/lazelplugin"
 	"github.com/mrdan4es/lazel-agents/runtime/runcontext"
+	"github.com/mrdan4es/lazel-agents/runtime/webui"
 	"github.com/mrdan4es/lazel-agents/runtime/zlog"
 )
 
@@ -53,6 +55,11 @@ type Options struct {
 	// Routes are additional plugin-provided HTTP routes mounted on the same
 	// server and covered by the same authentication middleware unless Public.
 	Routes []lazelplugin.Route
+
+	// WebUI mounts the embedded browser chat UI on GET /. Static UI assets
+	// are public even when API authentication is enabled; API calls made by
+	// the UI still go through authentication.
+	WebUI bool
 }
 
 // NewHandler builds the HTTP handler for the agent API. Authentication is
@@ -139,9 +146,43 @@ func newHandler(cfg *config.AgentConfig, runner Runner, meta Metadata, opt Optio
 			Metadata:  req.Metadata,
 		}
 		streamSessionID := req.SessionID
-		result, runErr := runner.RunStream(ctx, apiReq, func(delta string) {
-			emit("delta", map[string]string{"delta": delta, "session_id": streamSessionID})
-		})
+		onEvent := func(ev agentapi.StreamEvent) {
+			switch ev.Type {
+			case agentapi.StreamDelta:
+				emit("delta", map[string]string{"delta": ev.Delta, "session_id": streamSessionID})
+			case agentapi.StreamToolCall:
+				if ev.ToolCall == nil {
+					return
+				}
+				emit("tool_call", map[string]any{
+					"tool_call_id": ev.ToolCall.ID,
+					"name":         ev.ToolCall.Name,
+					"args":         ev.ToolCall.Args,
+					"session_id":   streamSessionID,
+				})
+			case agentapi.StreamToolResult:
+				if ev.ToolResult == nil {
+					return
+				}
+				emit("tool_result", map[string]any{
+					"tool_call_id": ev.ToolResult.ID,
+					"name":         ev.ToolResult.Name,
+					"result":       ev.ToolResult.Result,
+					"is_error":     ev.ToolResult.IsError,
+					"session_id":   streamSessionID,
+				})
+			}
+		}
+
+		var result agentapi.Result
+		var runErr error
+		if eventRunner, ok := runner.(agentapi.EventStreamRunner); ok {
+			result, runErr = eventRunner.RunStreamEvents(ctx, apiReq, onEvent)
+		} else {
+			result, runErr = runner.RunStream(ctx, apiReq, func(delta string) {
+				onEvent(agentapi.StreamEvent{Type: agentapi.StreamDelta, Delta: delta})
+			})
+		}
 		if runErr != nil {
 			emit("error", map[string]string{"error": runErr.Error()})
 			return
@@ -153,19 +194,107 @@ func newHandler(cfg *config.AgentConfig, runner Runner, meta Metadata, opt Optio
 		emit("done", donePayload)
 	})
 
+	if store, ok := runner.(agentapi.SessionStore); ok {
+		registerSessionRoutes(mux, store, cfg.HTTP.MaxBodyBytes)
+	}
+
 	for _, route := range opt.Routes {
 		registerPluginRoute(mux, route)
+	}
+	if opt.WebUI {
+		mux.Handle("GET /", webui.Handler())
 	}
 
 	handler := http.Handler(mux)
 	if authenticator := selectAuthenticator(cfg, opt); authenticator != nil {
 		handler = authMiddleware(cfg, authenticator, log, handler, func(r *http.Request) bool {
-			return matchesPublicRoute(publicMux, r)
+			return matchesPublicRoute(publicMux, r) || (opt.WebUI && isWebUIAssetPath(r))
 		})
 	} else {
 		handler = anonymousMiddleware(handler)
 	}
 	return handler
+}
+
+func registerSessionRoutes(mux *http.ServeMux, store agentapi.SessionStore, maxBodyBytes int64) {
+	mux.HandleFunc("GET /v1/sessions", func(w http.ResponseWriter, r *http.Request) {
+		sessions, err := store.ListSessions(r.Context())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if sessions == nil {
+			sessions = []agentapi.SessionSummary{}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"sessions": sessions})
+	})
+
+	mux.HandleFunc("POST /v1/sessions", func(w http.ResponseWriter, r *http.Request) {
+		if maxBodyBytes > 0 {
+			r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+		}
+		var req struct {
+			ID string `json:"id"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+			writeError(w, http.StatusBadRequest, "invalid request body: "+err.Error())
+			return
+		}
+		summary, err := store.CreateSession(r.Context(), req.ID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusCreated, summary)
+	})
+
+	mux.HandleFunc("GET /v1/sessions/{id}", func(w http.ResponseWriter, r *http.Request) {
+		detail, err := store.GetSession(r.Context(), r.PathValue("id"))
+		if err != nil {
+			if errors.Is(err, agentapi.ErrSessionNotFound) {
+				writeError(w, http.StatusNotFound, "session not found")
+				return
+			}
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, detail)
+	})
+
+	mux.HandleFunc("PATCH /v1/sessions/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if maxBodyBytes > 0 {
+			r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+		}
+		var req struct {
+			Title    *string `json:"title"`
+			Archived *bool   `json:"archived"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid request body: "+err.Error())
+			return
+		}
+		err := store.UpdateSessionMeta(r.Context(), r.PathValue("id"), agentapi.SessionMetaPatch{
+			Title:    req.Title,
+			Archived: req.Archived,
+		})
+		if err != nil {
+			if errors.Is(err, agentapi.ErrSessionNotFound) {
+				writeError(w, http.StatusNotFound, "session not found")
+				return
+			}
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+
+	mux.HandleFunc("DELETE /v1/sessions/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if err := store.DeleteSession(r.Context(), r.PathValue("id")); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
 }
 
 func registerPluginRoute(mux *http.ServeMux, route lazelplugin.Route) {
@@ -212,6 +341,19 @@ func matchesPublicRoute(publicMux *http.ServeMux, r *http.Request) bool {
 	}
 	_, pattern := publicMux.Handler(r)
 	return pattern != ""
+}
+
+// isWebUIAssetPath reports whether r targets the embedded web UI shell or its
+// static assets. API endpoints such as /metadata and /v1/* remain protected.
+func isWebUIAssetPath(r *http.Request) bool {
+	if r == nil || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
+		return false
+	}
+	switch r.URL.Path {
+	case "/", "/index.html", "/favicon.ico", "/favicon.svg":
+		return true
+	}
+	return strings.HasPrefix(r.URL.Path, "/assets/")
 }
 
 func principalForRequest(r *http.Request) auth.Principal {
@@ -321,6 +463,7 @@ func authMiddleware(cfg *config.AgentConfig, authenticator auth.Authenticator, l
 type Server struct {
 	httpServer *http.Server
 	cfg        config.HTTPConfig
+	webUI      bool
 	log        *zlog.Logger
 }
 
@@ -331,8 +474,9 @@ func New(lc fx.Lifecycle, cfg *config.AgentConfig, log *zlog.Logger, runner Runn
 		opt = opts[0]
 	}
 	s := &Server{
-		cfg: cfg.HTTP,
-		log: log,
+		cfg:   cfg.HTTP,
+		webUI: opt.WebUI,
+		log:   log,
 		httpServer: &http.Server{
 			Addr:              cfg.HTTP.ListenAddr,
 			Handler:           newHandler(cfg, runner, meta, opt, log),
@@ -349,7 +493,14 @@ func New(lc fx.Lifecycle, cfg *config.AgentConfig, log *zlog.Logger, runner Runn
 			if err != nil {
 				return fmt.Errorf("listen %s: %w", s.cfg.ListenAddr, err)
 			}
-			log.Info().Str("addr", s.cfg.ListenAddr).Msg("http server starting")
+			log.Info().Str("addr", lis.Addr().String()).Msg("http server starting")
+			if s.webUI {
+				url := webUIURL(lis.Addr())
+				log.Info().
+					Str("url", url).
+					Bool("auth_enabled", cfg.Auth.Enabled).
+					Msg("web UI available at " + url)
+			}
 			go func() {
 				if err := s.httpServer.Serve(lis); err != nil && !errors.Is(err, http.ErrServerClosed) {
 					log.Err(err).Msg("http server stopped unexpectedly")
@@ -369,6 +520,21 @@ func New(lc fx.Lifecycle, cfg *config.AgentConfig, log *zlog.Logger, runner Runn
 	})
 
 	return s
+}
+
+// webUIURL builds the browser URL to open the embedded chat UI from the
+// listener address. Wildcard listen addresses (":8080", "0.0.0.0:8080",
+// "[::]:8080") are rendered as localhost so the printed link is clickable.
+func webUIURL(addr net.Addr) string {
+	host, port := "localhost", ""
+	if addr != nil {
+		host, port, _ = net.SplitHostPort(addr.String())
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "localhost"
+	}
+	hostPort := net.JoinHostPort(host, port)
+	return "http://" + hostPort + "/"
 }
 
 func decodeRunRequest(w http.ResponseWriter, r *http.Request, maxBodyBytes int64) (RunRequest, bool) {

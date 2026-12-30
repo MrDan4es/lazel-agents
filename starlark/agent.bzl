@@ -35,6 +35,7 @@ def lazel_agent(
         plugins = None,
         config_defaults = None,
         env_prefix = None,
+        web_ui = False,
         visibility = None):
     """Declares an agent: descriptor, bootstrap, binary and OCI image targets.
 
@@ -51,6 +52,8 @@ def lazel_agent(
         config_defaults: Optional YAML with non-secret runtime defaults.
         env_prefix: Optional environment variable prefix override, e.g.
             "todo_agent" -> "TODO_AGENT_*". Defaults to "LAZEL".
+        web_ui: When True, embed the browser chat UI and serve it on GET /.
+            Disabled by default.
         visibility: Visibility of the main agent targets.
     """
     if not model:
@@ -71,6 +74,7 @@ def lazel_agent(
         instruction = instruction,
         instruction_src = instruction_src,
         env_prefix = env_prefix,
+        web_ui = web_ui,
         tools = tools,
         plugins = plugins,
         visibility = visibility,
@@ -85,6 +89,7 @@ def lazel_agent(
         instruction = instruction,
         instruction_src = instruction_src,
         env_prefix = env_prefix,
+        web_ui = web_ui,
         tools = tools,
         plugins = plugins,
         config_defaults = config_defaults,
