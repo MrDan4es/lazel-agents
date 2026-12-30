@@ -296,7 +296,7 @@ Lazel is consumed as a bzlmod module. Pick the revision you want (use a commit s
 # MODULE.bazel in your repository
 module(name = "my_agents")
 
-bazel_dep(name = "lazel_agents", version = "0.4.0")
+bazel_dep(name = "lazel_agents", version = "0.4.1")
 git_override(
     module_name = "lazel_agents",
     remote = "https://github.com/MrDan4es/lazel-agents.git",
@@ -313,8 +313,8 @@ load("@lazel_agents//:defs.bzl", "lazel_agent", "lazel_plugin", "lazel_tool")
 `git_override` is the only Bazel setup step: the module brings its own `rules_go`, `rules_oci`,
 `rules_pkg` and distroless base image pin. Go code imports the runtime as
 `github.com/mrdan4es/lazel-agents/runtime/...`; for standalone Go modules (outside Bazel) use
-`go get github.com/mrdan4es/lazel-agents/runtime@v0.4.0` (the module has its own `go.mod` in
-`runtime/`, so Go expects a `runtime/v0.4.0` tag).
+`go get github.com/mrdan4es/lazel-agents/runtime@v0.4.1` (the module has its own `go.mod` in
+`runtime/`, so Go expects a `runtime/v0.4.1` tag).
 
 ## Getting started
 
@@ -364,12 +364,12 @@ container usage.
 
 ## Project status
 
-Early development (`v0.4.0`, design v0.9). The Starlark rules, Go runtime, AST tool generator,
+Early development (`v0.4.1`, design v0.9). The Starlark rules, Go runtime, AST tool generator,
 plugins/service registry/lifecycle, per-run context and artifacts, custom sessions, examples and
 OCI image target are implemented and covered by tests; metrics/telemetry, proxy-aware HTTP
-configuration and production hardening are still ahead. APIs may change before 1.0. `v0.4.0`
-adds the opt-in embedded browser chat UI (`web_ui = True`), structured tool-call/tool-result SSE
-streaming events and the server-side sessions API with history (`/v1/sessions`).
+configuration and production hardening are still ahead. APIs may change before 1.0. `v0.4.1`
+adds a responsive mobile layout for the embedded chat UI (off-canvas session sidebar on narrow
+screens) on top of the `v0.4.0` web UI, tool-call/tool-result SSE events and `/v1/sessions`.
 
 ## Documentation
 

@@ -5,7 +5,7 @@
 Add the module to your `MODULE.bazel`:
 
 ```python
-bazel_dep(name = "lazel_agents", version = "0.4.0")
+bazel_dep(name = "lazel_agents", version = "0.4.1")
 git_override(
     module_name = "lazel_agents",
     remote = "https://github.com/MrDan4es/lazel-agents.git",
@@ -21,7 +21,7 @@ load("@lazel_agents//:defs.bzl", "lazel_agent", "lazel_tool")
 
 No additional Bazel repositories or toolchain setup is required. For Go-only consumers, the runtime
 is a separate Go module (`github.com/mrdan4es/lazel-agents/runtime`, `go.mod` lives in `runtime/`), so
-the corresponding Go tag is `runtime/v0.4.0`.
+the corresponding Go tag is `runtime/v0.4.1`.
 
 ## Requirements
 

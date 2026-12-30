@@ -295,6 +295,7 @@ export type ThreadRootProps = {
   autoFocus: boolean;
   showHeader?: boolean;
   headerExtra?: ReactNode;
+  headerLeading?: ReactNode;
 };
 
 export const ThreadRoot: FC<ThreadRootProps> = ({
@@ -302,6 +303,7 @@ export const ThreadRoot: FC<ThreadRootProps> = ({
   autoFocus,
   showHeader = false,
   headerExtra,
+  headerLeading,
 }) => {
   const { Welcome = ThreadWelcome } = useContext(ThreadComponentsContext);
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -340,6 +342,7 @@ export const ThreadRoot: FC<ThreadRootProps> = ({
           data-slot="aui_thread-header"
           className="border-border/60 flex h-11 shrink-0 items-center gap-2 border-b px-4"
         >
+          {headerLeading}
           <ThreadTitle />
           {headerExtra}
         </div>

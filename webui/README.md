@@ -27,5 +27,7 @@ source changes.
 - `src/components/assistant-ui/` contains the prestyled assistant-ui components copied from the
   registry; `src/components/ui/` holds the shadcn (base-nova) primitives; `src/index.css` defines
   the dark theme tokens.
+- On narrow screens the sidebar becomes an off-canvas drawer opened by the menu button in the
+  thread header (backdrop/Escape closes it); on `md+` viewports it stays docked.
 - Authentication is opt-in: if the API returns `401`, the UI asks for a bearer token and stores it
   in `localStorage`.
