@@ -35,8 +35,12 @@ func newWeatherServer(t *testing.T) *httptest.Server {
 	t.Helper()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/geocode", func(w http.ResponseWriter, r *http.Request) {
-		if got := r.URL.Query().Get("name"); got != "Berlin" {
+		q := r.URL.Query()
+		if got := q.Get("name"); got != "Berlin" {
 			t.Errorf("geocode name = %q, want Berlin", got)
+		}
+		if q.Get("language") != "en" {
+			t.Errorf("geocode language = %q, want en", q.Get("language"))
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"results": []map[string]any{{
@@ -75,16 +79,20 @@ func TestGetWeather(t *testing.T) {
 		ForecastURL:  server.URL + "/forecast",
 		Timeout:      2 * time.Second,
 	}
+	w, err := NewWeather(fakeDeps{cfg: cfg})
+	if err != nil {
+		t.Fatalf("NewWeather: %v", err)
+	}
 
-	out, err := GetWeather(context.Background(), WeatherInput{City: "Berlin"}, cfg)
+	out, err := w.GetWeather(context.Background(), WeatherInput{City: "Berlin"})
 	if err != nil {
 		t.Fatalf("GetWeather: %v", err)
 	}
-	if out.City != "Berlin" || out.Country != "Germany" {
-		t.Fatalf("location = %q, %q", out.City, out.Country)
+	if out.City != "Berlin" {
+		t.Fatalf("city = %q, want Berlin", out.City)
 	}
-	if math.Abs(out.TemperatureC-18.5) > 0.001 {
-		t.Fatalf("temperature = %v, want 18.5", out.TemperatureC)
+	if math.Abs(out.Temperature-18.5) > 0.001 {
+		t.Fatalf("temperature = %v, want 18.5", out.Temperature)
 	}
 	if out.Conditions != "Mainly clear" {
 		t.Fatalf("conditions = %q, want Mainly clear", out.Conditions)
@@ -92,7 +100,11 @@ func TestGetWeather(t *testing.T) {
 }
 
 func TestGetWeatherRejectsEmptyCityAndNotFound(t *testing.T) {
-	if _, err := GetWeather(context.Background(), WeatherInput{City: "  "}, &Config{}); err == nil {
+	empty, err := NewWeather(fakeDeps{cfg: &Config{}})
+	if err != nil {
+		t.Fatalf("NewWeather: %v", err)
+	}
+	if _, err := empty.GetWeather(context.Background(), WeatherInput{City: "  "}); err == nil {
 		t.Fatal("expected error for empty city")
 	}
 
@@ -100,7 +112,11 @@ func TestGetWeatherRejectsEmptyCityAndNotFound(t *testing.T) {
 		_, _ = w.Write([]byte(`{"results":[]}`))
 	}))
 	defer server.Close()
-	_, err := GetWeather(context.Background(), WeatherInput{City: "Atlantis"}, &Config{GeocodingURL: server.URL})
+	w, err := NewWeather(fakeDeps{cfg: &Config{GeocodingURL: server.URL}})
+	if err != nil {
+		t.Fatalf("NewWeather: %v", err)
+	}
+	_, err = w.GetWeather(context.Background(), WeatherInput{City: "Atlantis"})
 	if err == nil || !strings.Contains(err.Error(), "not found") {
 		t.Fatalf("err = %v, want not found", err)
 	}

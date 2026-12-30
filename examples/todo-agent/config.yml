@@ -30,6 +30,3 @@ tools:
   defaults:
     timeout: 10s
     max_result_bytes: 65536
-  todo:
-    enabled: true
-    max_items: 100

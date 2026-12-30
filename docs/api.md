@@ -84,6 +84,20 @@ per type:
 func NewTodo(deps lazeltool.Deps) (*Todo, error)
 ```
 
+Load typed tool config once in the constructor and keep tool methods as `(ctx, In)` — this keeps
+defaults/validation out of the handler body (methods with a `*Config` parameter are still supported
+via `FuncWithConfig`):
+
+```go
+func NewWeather(deps lazeltool.Deps) (*Weather, error) {
+    cfg, err := lazeltool.LoadConfig[Config](deps)
+    if err != nil {
+        return nil, err
+    }
+    return &Weather{client: NewClient(cfg.GeocodingURL, cfg.ForecastURL, cfg.Timeout)}, nil
+}
+```
+
 It calls the constructor once for the type and passes method values to `lazeltool.Func` /
 `FuncWithConfig`:
 
